@@ -1,0 +1,762 @@
+--[[ Blox Fruits | กดครั้งเดียว AFK ฟาร์มเลเวลจนเต็ม | Delta
+  ทำตามแนวทางของ ArMON/Banana Hub ที่ส่งมา:
+    ข้อมูลเควสต์  = ReplicatedStorage.Quests + GuideModule.Data.NPCList
+    ตีมอน         = RegisterAttack + RegisterHit (แบบไม่เล่นอนิเมชัน)
+    หาจุดเกิดมอน = workspace._WorldOrigin.EnemySpawns
+
+  วิธีใช้: เซฟไฟล์นี้ในโฟลเดอร์ workspace ของ Delta ชื่อ  AutoLevel.lua
+           (ใช้โหลดตัวเองใหม่หลังวาร์ปทะเล/รีจอยน์) แล้วรันครั้งเดียว มันเริ่มเอง
+]]
+
+if getgenv().__AL_RUNNING then return end
+getgenv().__AL_RUNNING = true
+
+local CFG = {
+	MAX_LEVEL = 3000, -- เลเวลสูงสุดที่จะหยุด (อัปเดต 30 = 3000)
+	SPEED = 120,      -- ความเร็วบิน (ถ้ายังโดนดึงกลับให้ลดอีก เช่น 90)
+	HEIGHT = 18,      -- ลอยเหนือมอนกี่ studs
+	BRING = true,     -- ดึงมอนที่ชื่อเดียวกันมารวมกัน
+	WEAPON = { "Melee", "Sword" }, -- ลำดับอาวุธที่ใช้ตี
+	AUTO_START = true,
+
+	-- สุ่มผลปีศาจอัตโนมัติ (ตรงกับเงื่อนไขของเกม: เลเวลถึง + เงินพอ)
+	AUTO_GACHA = true,
+	GACHA_MIN_LEVEL = 50,      -- เลเวลขั้นต่ำที่เกมกำหนดให้สุ่มได้
+	GACHA_PRICE = 25000,       -- ราคาสุ่ม 1 ครั้ง (ปรับตามราคาในเกมถ้าไม่ตรง)
+	GACHA_BOX = "ZiolesGacha", -- ชื่อกล่องสุ่ม (ตามสคริปต์ ArMON Hub)
+	AUTO_STORE = true,         -- เก็บผลที่ได้เข้าคลัง (Inventory) อัตโนมัติ
+}
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local TS = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local VU = game:GetService("VirtualUser")
+local lp = Players.LocalPlayer
+
+repeat task.wait() until game:IsLoaded()
+
+local CommF = RS:WaitForChild("Remotes"):WaitForChild("CommF_")
+
+------------------------------------------------------------------ เลือกทีมโจรสลัดตอนเข้าเกม
+-- ต้องทำก่อนรอตัวละคร/ข้อมูล เพราะเกมจะยังไม่สปอนตัวละครจนกว่าจะเลือกทีม
+local VIM = game:GetService("VirtualInputManager")
+local GS = game:GetService("GuiService")
+
+local function fireButton(b)
+	pcall(function()
+		b.Selectable = true
+		GS.SelectedObject = b
+		VIM:SendKeyEvent(true, Enum.KeyCode.Return, false, b)
+		VIM:SendKeyEvent(false, Enum.KeyCode.Return, false, b)
+	end)
+	pcall(function()
+		if getconnections then
+			for _, c in ipairs(getconnections(b.Activated)) do c:Fire() end
+			for _, c in ipairs(getconnections(b.MouseButton1Click)) do c:Fire() end
+		end
+	end)
+	task.wait(0.2)
+	pcall(function() GS.SelectedObject = nil end)
+end
+
+local function choosePirates()
+	local t0 = tick()
+	while not lp:FindFirstChild("DataLoaded") and tick() - t0 < 60 do task.wait(0.5) end
+	local pg = lp:WaitForChild("PlayerGui")
+	for i = 1, 60 do
+		if lp.Team ~= nil then return end -- มีทีมแล้ว ไม่ต้องเลือก
+		local main = pg:FindFirstChild("Main (minimal)") or pg:FindFirstChild("Main")
+		local choose = main and main:FindFirstChild("ChooseTeam")
+		if choose then
+			pcall(function() fireButton(choose.Container.Pirates.Frame.TextButton) end)
+			task.wait(1)
+		end
+		-- สำรอง: เลือกผ่านรีโมทโดยตรง
+		if lp.Team == nil and i % 3 == 0 then
+			pcall(function() CommF:InvokeServer("SetTeam", "Pirates") end)
+		end
+		task.wait(0.5)
+	end
+end
+choosePirates()
+
+repeat task.wait() until lp.Character and lp:FindFirstChild("Data") and lp.Data:FindFirstChild("Level")
+
+local SEA1 = { [2753915549] = true, [85211729168715] = true }
+local SEA2 = { [4442272183] = true, [79091703265657] = true }
+
+local ON = CFG.AUTO_START
+local status = "เริ่มระบบ"
+local dbg = ""
+
+-- โหลดสคริปต์ซ้ำอัตโนมัติหลังวาร์ป/รีจอยน์ (ต้องเซฟไฟล์ชื่อ AutoLevel.lua)
+pcall(function()
+	if queue_on_teleport and isfile and isfile("AutoLevel.lua") then
+		queue_on_teleport('repeat task.wait() until game:IsLoaded() loadstring(readfile("AutoLevel.lua"))()')
+	end
+end)
+
+-- กันหลุด AFK
+lp.Idled:Connect(function()
+	VU:CaptureController()
+	VU:ClickButton2(Vector2.new())
+end)
+
+-- รีจอยน์อัตโนมัติถ้าถูกเตะ/หลุด
+pcall(function()
+	game:GetService("CoreGui").RobloxPromptGui.promptOverlay.ChildAdded:Connect(function(c)
+		if c.Name == "ErrorPrompt" then
+			task.wait(2)
+			game:GetService("TeleportService"):Teleport(game.PlaceId, lp)
+		end
+	end)
+end)
+
+------------------------------------------------------------------ เควสต์
+local Quests = require(RS:WaitForChild("Quests"))
+local Guide = require(RS:WaitForChild("GuideModule"))
+local SKIP = { BartiloQuest = true, Trainees = true, MarineQuest = true, CitizenQuest = true }
+
+-- เลือกเควสต์ที่เลเวลสูงสุดที่ยังรับได้ (ลอจิกเดียวกับฟังก์ชันหาเควสต์ในสคริปต์ตัวอย่าง)
+local function pickQuest(lv)
+	local best, bestLv = nil, -1
+	for _, npc in pairs(Guide.Data.NPCList) do
+		local qn = npc.InternalQuestName
+		if qn and not SKIP[qn] and Quests[qn] then
+			for id, req in pairs(npc.Levels) do
+				local q = Quests[qn][id]
+				if q and req <= lv and req >= bestLv then
+					local mob, cnt = next(q.Task)
+					if mob and cnt and cnt > 1 then
+						best = { QuestName = qn, Id = id, Mob = mob, Pos = npc.Position, Level = req }
+						bestLv = req
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local seenUntil, assumedUntil, detectedEver = 0, 0, false
+local pgCache, pgAt = nil, 0
+
+local function shown(o)
+	while o and o ~= game do
+		if o:IsA("GuiObject") and not o.Visible then return false end
+		if o:IsA("ScreenGui") and not o.Enabled then return false end
+		o = o.Parent
+	end
+	return true
+end
+
+-- อ่านความคืบหน้าเควสต์จากข้อความรูปแบบ "(0/8)" บนจอ (ใช้ได้ทุกภาษา/ทุกโครง UI) แคช 1 วินาที
+local function questProgress()
+	if tick() - pgAt < 1 then return pgCache end
+	pgAt, pgCache = tick(), nil
+	local pg = lp:FindFirstChild("PlayerGui")
+	if pg then
+		for _, d in ipairs(pg:GetDescendants()) do
+			if d:IsA("TextLabel") and d.Text ~= "" then
+				local c, m = d.Text:match("%((%d+)%s*/%s*(%d+)%)")
+				if c and shown(d) then
+					pgCache = { cur = tonumber(c), max = tonumber(m) }
+					break
+				end
+			end
+		end
+	end
+	return pgCache
+end
+
+-- ถ้าอ่านจากจอไม่ได้เลย (UI เปลี่ยน) จะเชื่อว่ามีเควสต์ 75 วินาทีหลังกดรับ แล้วกลับไปรับใหม่
+local function hasQuest()
+	if questProgress() then
+		detectedEver = true
+		seenUntil = tick() + 1
+		return true
+	end
+	if tick() < seenUntil then return true end
+	return (not detectedEver) and tick() < assumedUntil
+end
+
+------------------------------------------------------------------ การเคลื่อนที่
+local function hrp()
+	local c = lp.Character
+	return c and c:FindFirstChild("HumanoidRootPart")
+end
+local function alive()
+	local c = lp.Character
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	return h and h.Health > 0
+end
+
+local function ensureFloat()
+	local r = hrp()
+	if r and not r:FindFirstChild("AL_Float") then
+		local bv = Instance.new("BodyVelocity")
+		bv.Name = "AL_Float"
+		bv.Velocity = Vector3.zero
+		bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+		bv.Parent = r
+	end
+end
+
+local function flyTo(cf)
+	local r = hrp()
+	if not r then return end
+	ensureFloat()
+	local d = (cf.Position - r.Position).Magnitude
+	if d < 40 then r.CFrame = cf return end
+	local t = d / CFG.SPEED
+	local tw = TS:Create(r, TweenInfo.new(t, Enum.EasingStyle.Linear), { CFrame = cf })
+	tw:Play()
+	local t0 = tick()
+	while ON and alive() and tw.PlaybackState == Enum.PlaybackState.Playing and tick() - t0 < t + 2 do
+		task.wait()
+	end
+	tw:Cancel()
+end
+
+-- noclip ขณะทำงาน (ทะลุกำแพง/พื้น)
+local parts, partsAt = {}, 0
+local function noclipStep()
+	if not ON then return end
+	local c = lp.Character
+	if not c then return end
+	if tick() - partsAt > 0.3 then
+		partsAt, parts = tick(), {}
+		for _, p in ipairs(c:GetDescendants()) do
+			if p:IsA("BasePart") then parts[#parts + 1] = p end
+		end
+	end
+	for i = 1, #parts do
+		if parts[i].CanCollide then parts[i].CanCollide = false end
+	end
+end
+RunService.Stepped:Connect(noclipStep)
+RunService.Heartbeat:Connect(noclipStep)
+RunService.RenderStepped:Connect(function()
+	pcall(function() sethiddenproperty(lp, "SimulationRadius", 5000) end)
+end)
+
+------------------------------------------------------------------ มอน / การตี
+local function isAlive(m)
+	return m and m.Parent and m:FindFirstChild("HumanoidRootPart") and m:FindFirstChild("Humanoid") and m.Humanoid.Health > 0
+end
+
+local function nearestMob(name)
+	local r, best, bd = hrp(), nil, math.huge
+	if not r then return end
+	for _, m in ipairs(workspace.Enemies:GetChildren()) do
+		if m.Name == name and isAlive(m) then
+			local d = (m.HumanoidRootPart.Position - r.Position).Magnitude
+			if d < bd then best, bd = m, d end
+		end
+	end
+	return best
+end
+
+local function strip(n) return (n:gsub(" %p?Lv%.? %d+%p?", "")) end
+local function spawnPart(mob)
+	local r, best, bd = hrp(), nil, math.huge
+	if not r then return end
+	local wo = workspace:FindFirstChild("_WorldOrigin")
+	local f = wo and wo:FindFirstChild("EnemySpawns")
+	if f then
+		for _, p in ipairs(f:GetChildren()) do
+			if p:IsA("Part") and strip(p.Name) == mob then
+				local d = (p.Position - r.Position).Magnitude
+				if d < bd then best, bd = p, d end
+			end
+		end
+	end
+	if not best and getnilinstances then
+		for _, p in ipairs(getnilinstances()) do
+			if p:IsA("Part") and strip(p.Name) == mob then return p end
+		end
+	end
+	return best
+end
+
+local function equip()
+	local c = lp.Character
+	if not c then return end
+	for _, tip in ipairs(CFG.WEAPON) do
+		for _, t in ipairs(c:GetChildren()) do
+			if t:IsA("Tool") and t.ToolTip == tip then return end
+		end
+		for _, t in ipairs(lp.Backpack:GetChildren()) do
+			if t:IsA("Tool") and t.ToolTip == tip then
+				c.Humanoid:EquipTool(t)
+				return
+			end
+		end
+	end
+end
+
+local RegAttack, RegHit
+pcall(function()
+	local NetFolder = RS.Modules.Net
+	RegAttack = NetFolder:WaitForChild("RE/RegisterAttack", 10)
+	RegHit = require(NetFolder):RemoteEvent("RegisterHit", true)
+end)
+
+local function attack()
+	if not (RegAttack and RegHit) then return end
+	local c, r = lp.Character, hrp()
+	if not r or (c:FindFirstChild("Stun") and c.Stun.Value ~= 0) then return end
+	local hits = {}
+	for _, m in ipairs(workspace.Enemies:GetChildren()) do
+		if isAlive(m) and (m.HumanoidRootPart.Position - r.Position).Magnitude < 60 then
+			hits[#hits + 1] = { m, m:FindFirstChild("Head") or m.HumanoidRootPart }
+		end
+	end
+	if #hits == 0 then return end
+	RegAttack:FireServer(0)
+	RegHit:FireServer(table.remove(hits, 1)[2], hits)
+end
+
+------------------------------------------------------------------ วนฟาร์ม
+local function farmMob(name, lv)
+	local mob = nearestMob(name)
+	if mob then
+		status = ("ฟาร์ม %s | Lv %d"):format(name, lv)
+		equip()
+		local mr = mob.HumanoidRootPart
+		if CFG.BRING then
+			for _, m in ipairs(workspace.Enemies:GetChildren()) do
+				if m ~= mob and m.Name == name and isAlive(m)
+					and (m.HumanoidRootPart.Position - mr.Position).Magnitude < 250 then
+					m.HumanoidRootPart.CFrame = mr.CFrame
+					m.HumanoidRootPart.CanCollide = false
+				end
+			end
+		end
+		flyTo(CFrame.lookAt(mr.Position + Vector3.new(0, CFG.HEIGHT, 0), mr.Position))
+		attack()
+	else
+		local sp = spawnPart(name)
+		if sp then
+			status = "ไปจุดเกิด " .. name
+			flyTo(sp.CFrame * CFrame.new(0, CFG.HEIGHT, 0))
+		else
+			status = "หามอน " .. name .. " ไม่เจอ"
+		end
+	end
+end
+
+------------------------------------------------------------------ ปลดล็อคทะเล (ตามขั้นตอนในสคริปต์ตัวอย่าง)
+local DETECTIVE_POS = Vector3.new(4852.29, 5.65, 718.53)   -- Military Detective (แก้ถ้าแมพ Sea 1 ใหม่ย้ายตำแหน่ง)
+local SWAN_QUEST_POS = Vector3.new(-456.29, 73.02, 299.90) -- เควสต์ Bartilo
+local PLATES_POS = Vector3.new(-1835.65, 10.43, 1679.75)
+local TREVOR_POS = Vector3.new(-339.80, 331.86, 643.83)
+local INDRA_CF = CFrame.new(-1926.79, 12.17, 1739.81)
+local blockedUntil, stage, stageSince = 0, "", 0
+local swanTaken = false
+local trevorTries, holdFruit = 0, 0
+
+-- ถ้าค้างขั้นเดิมเกิน 7 นาที ให้เลิกลองปลดล็อค 30 นาที แล้วกลับไปฟาร์ม
+local function setStage(s)
+	if stage ~= s then stage, stageSince = s, tick() end
+	if tick() - stageSince > 420 then
+		blockedUntil, stage = tick() + 1800, ""
+		status = "ปลดล็อคทะเลติดขัด ข้ามไปฟาร์มต่อ"
+		return false
+	end
+	return true
+end
+
+local function remote(...)
+	local args = { ... }
+	local ok, res = pcall(function() return CommF:InvokeServer(unpack(args)) end)
+	return ok and res or nil
+end
+-- ถามสถานะเควสต์แบบแคช 1 วินาที (กันยิงรีโมทถี่เกินไป)
+local qcache = {}
+local function query(...)
+	local k = table.concat({ ... }, "|")
+	local c = qcache[k]
+	if c and tick() - c[1] < 1 then return c[2] end
+	local v = remote(...)
+	qcache[k] = { tick(), v }
+	return v
+end
+local function near(pos, d)
+	local r = hrp()
+	return r and (r.Position - pos).Magnitude <= d
+end
+local function goTo(pos, d)
+	flyTo(CFrame.new(pos))
+	return near(pos, d)
+end
+local function haveTool(n)
+	return (lp.Backpack:FindFirstChild(n) or (lp.Character and lp.Character:FindFirstChild(n))) ~= nil
+end
+local function equipByName(n)
+	local t, c = lp.Backpack:FindFirstChild(n), lp.Character
+	if t and c and c:FindFirstChildOfClass("Humanoid") then c.Humanoid:EquipTool(t) end
+end
+local function fruitTools()
+	local out = {}
+	for _, box in ipairs({ lp.Backpack, lp.Character }) do
+		for _, t in ipairs(box:GetChildren()) do
+			if t:IsA("Tool") and t.ToolTip == "Blox Fruit" then out[#out + 1] = t end
+		end
+	end
+	return out
+end
+local function loadAnyFruit()
+	local inv = remote("getInventory")
+	if type(inv) == "table" then
+		for _, it in pairs(inv) do
+			if type(it) == "table" and it.Type == "Blox Fruit" then
+				remote("LoadFruit", it.Name)
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- บอสอาจอยู่ใน ReplicatedStorage (ยังไม่สตรีม) หรือ Workspace.Enemies
+local function findBoss(name)
+	for _, c in ipairs(RS:GetChildren()) do
+		if c.Name == name and isAlive(c) then return c end
+	end
+	for _, c in ipairs(workspace.Enemies:GetChildren()) do
+		if c.Name == name and isAlive(c) then return c end
+	end
+end
+local function fightBoss(b)
+	status = "ตีบอส " .. b.Name
+	equip()
+	local r = b.HumanoidRootPart
+	flyTo(CFrame.lookAt(r.Position + Vector3.new(0, CFG.HEIGHT, 0), r.Position))
+	attack()
+end
+
+local function platesStep()
+	pcall(function()
+		local plates = workspace.Map.Dressrosa.BartiloPlates
+		for i = 1, 8 do
+			local p = plates:FindFirstChild("Plate" .. i)
+			if p and p.BrickColor == BrickColor.new("Sand yellow") then
+				hrp().CFrame = p.CFrame
+				task.wait()
+				firetouchinterest(p, hrp(), 0)
+				firetouchinterest(p, hrp(), 1)
+				return
+			end
+		end
+	end)
+end
+
+-- รอบอสเกิด: บินไปรอที่จุดเกิดแทนการยืนเฉยๆ (ถ้าหาจุดเกิดไม่เจอก็รอ)
+local function waitBoss(name)
+	local sp = spawnPart(name)
+	if sp and not near(sp.Position, 60) then
+		status = "ไปจุดเกิด " .. name
+		flyTo(sp.CFrame * CFrame.new(0, CFG.HEIGHT, 0))
+	else
+		status = "รอ " .. name .. " เกิด"
+	end
+end
+
+local function bartilo(p)
+	if p == 0 then
+		if not setStage("bart0") then return false end
+		local pr = questProgress()
+		if hasQuest() and (swanTaken or (pr and pr.max == 50)) then
+			farmMob("Swan Pirate", lp.Data.Level.Value)
+		elseif hasQuest() then
+			remote("AbandonQuest")
+			seenUntil, swanTaken = 0, false
+			task.wait(1)
+		else
+			status = "ไปรับเควสต์ Bartilo"
+			if goTo(SWAN_QUEST_POS, 8) then
+				task.wait(1)
+				remote("StartQuest", "BartiloQuest", 1)
+				swanTaken, assumedUntil = true, tick() + 75
+			end
+		end
+		return true
+	elseif p == 1 then
+		if not setStage("bart1") then return false end
+		local j = findBoss("Jeremy")
+		if j then fightBoss(j) else waitBoss("Jeremy") end
+		return true
+	elseif p == 2 then
+		if not setStage("bart2") then return false end
+		status = "เควสต์ Bartilo: แผ่นพื้น"
+		if near(PLATES_POS, 100) then platesStep() else flyTo(CFrame.new(PLATES_POS)) end
+		return true
+	end
+	return false
+end
+
+local function unlockStep(lv)
+	-- ===== ทะเล 1 -> 2 : กุญแจ Detective -> ประตูน้ำแข็ง -> Ice Admiral -> วาร์ป =====
+	if SEA1[game.PlaceId] and lv >= 700 then
+		if query("DressrosaQuestProgress", "Dressrosa") == 0 then
+			if not setStage("travel2") then return false end
+			status = "วาร์ปไปทะเลที่ 2"
+			remote("TravelDressrosa")
+			task.wait(5)
+			return true
+		end
+		local door
+		pcall(function() door = workspace.Map.Ice.Door end)
+		if door and door.CanCollide then
+			if not haveTool("Key") then
+				if not setStage("key") then return false end
+				status = "ไปรับกุญแจจาก Military Detective"
+				if goTo(DETECTIVE_POS, 5) then
+					remote("DressrosaQuestProgress", "Detective")
+					task.wait(1)
+					equipByName("Key")
+				end
+			else
+				if not setStage("door") then return false end
+				status = "ไปเปิดประตู Ice Admiral"
+				equipByName("Key")
+				flyTo(door.CFrame)
+			end
+			return true
+		end
+		if not setStage("admiral") then return false end
+		local b = findBoss("Ice Admiral")
+		if b then fightBoss(b) else waitBoss("Ice Admiral") end
+		return true
+	end
+
+	-- ===== ทะเล 2 -> 3 : Bartilo(0->1->2->3) -> เทรเวอร์(ต้องมีผลไม้) -> Don Swan -> Rip Indra -> วาร์ป =====
+	if SEA2[game.PlaceId] and lv >= 1500 then
+		local bart = query("BartiloQuestProgress", "Bartilo")
+		dbg = "Bartilo=" .. tostring(bart)
+		if bart ~= 3 then
+			-- 0 = เควสต์ Swan Pirate 50 ตัว, 1 = ตี Jeremy, 2 = เหยียบแผ่นพื้นตามสี, 3 = เสร็จ
+			if type(bart) == "number" and bart >= 0 and bart <= 2 then return bartilo(bart) end
+			status = "อ่านสถานะ Bartilo ไม่ได้ (" .. tostring(bart) .. ")"
+			return false
+		end
+
+		local trevor = query("TalkTrevor", "1")
+		local zc = query("ZQuestProgress", "Check")
+		dbg = ("Bartilo=3 Trevor=%s ZQ=%s"):format(tostring(trevor), tostring(zc))
+		if trevor == 0 then trevorTries = 0 end
+
+		if trevor ~= 0 then
+			holdFruit = tick() + 25 -- กันระบบเก็บผลมาเก็บผลที่ต้องใช้คุยกับเทรเวอร์
+			local fr = fruitTools()
+			if #fr == 0 then
+				if not loadAnyFruit() then
+					blockedUntil = tick() + 1800
+					status = "ต้องมีผลไม้ในคลังอย่างน้อย 1 ผล (ข้ามไปฟาร์มต่อ)"
+					return false
+				end
+				task.wait(1)
+				return true
+			end
+			if not setStage("trevor") then return false end
+			status = "ไปคุยกับเทรเวอร์"
+			if goTo(TREVOR_POS, 5) then
+				if trevorTries >= 6 then
+					-- กันยืนค้าง: ลองแล้วไม่ผ่านให้ข้ามไปฟาร์มต่อ 30 นาที
+					blockedUntil, trevorTries, stage = tick() + 1800, 0, ""
+					status = "คุยเทรเวอร์ไม่สำเร็จ (TalkTrevor=" .. tostring(trevor) .. ") ข้ามไปฟาร์ม"
+					return false
+				end
+				trevorTries += 1
+				status = ("คุยกับเทรเวอร์ (ครั้งที่ %d)"):format(trevorTries)
+				for _, t in ipairs(fr) do
+					if t.Parent == lp.Backpack then lp.Character.Humanoid:EquipTool(t) end
+				end
+				task.wait(0.3)
+				if remote("TalkTrevor", "1") ~= 1 then
+					remote("TalkTrevor", "1")
+					remote("TalkTrevor", "2")
+					remote("TalkTrevor", "3")
+				end
+				qcache = {}
+				task.wait(1)
+			end
+			return true
+		elseif zc == 1 and query("ZQuestProgress", "Zou") == 0 then
+			if not setStage("travel3") then return false end
+			status = "วาร์ปไปทะเลที่ 3"
+			remote("TravelZou")
+			task.wait(5)
+			return true
+		elseif not zc then
+			if not setStage("swan") then return false end
+			local b = findBoss("Don Swan")
+			if b then fightBoss(b) else waitBoss("Don Swan") end
+			return true
+		elseif zc == 0 then
+			if not setStage("indra") then return false end
+			local island
+			pcall(function() island = workspace.Map.IndraIsland.Part end)
+			if island and near(island.Position, 1000) then
+				local b = workspace.Enemies:FindFirstChild("rip_indra")
+				if b and isAlive(b) then fightBoss(b) else status = "รอ Rip Indra เกิด" end
+			else
+				status = "ไปเกาะ Rip Indra"
+				flyTo(INDRA_CF)
+				if near(INDRA_CF.Position, 5) then remote("ZQuestProgress", "Begin") end
+			end
+			return true
+		end
+	end
+	return false
+end
+
+------------------------------------------------------------------ สุ่มผลปีศาจ + เก็บเข้าคลังอัตโนมัติ
+local Spinner
+pcall(function() Spinner = require(RS.Controllers.UI.Spinner) end)
+
+local function beli()
+	local ok, v = pcall(function() return lp.Data.Beli.Value end)
+	return ok and v or 0
+end
+
+local function storeFruits()
+	if tick() < holdFruit then return end
+	for _, box in ipairs({ lp.Backpack, lp.Character }) do
+		if box then
+			for _, t in ipairs(box:GetChildren()) do
+				if t:IsA("Tool") and t.Name:find("Fruit") and not t:FindFirstChild("Ignored") then
+					local short = (t.Name:gsub(" Fruit", ""))
+					local orig = t:GetAttribute("OriginalName") or (short .. "-" .. short)
+					pcall(function() CommF:InvokeServer("StoreFruit", orig, t) end)
+					Instance.new("IntValue", t).Name = "Ignored" -- กันวนเก็บซ้ำถ้าคลังเต็ม
+					task.wait(1)
+				end
+			end
+		end
+	end
+end
+
+local function buyFruit()
+	local ok, res = pcall(function()
+		return RS.Modules.Net["RF/GachaNetworkRF"]:InvokeServer({ Context = "Purchase", BoxName = CFG.GACHA_BOX })
+	end)
+	return ok and res ~= nil and res ~= false
+end
+
+local lastGacha, gachaFails = 0, 0
+local function gachaStep()
+	-- ปิดหน้าต่างสปินเมื่อสุ่มเสร็จ
+	local sw = lp.PlayerGui:FindFirstChild("SpinnerWindow")
+	if sw and sw.Enabled then
+		pcall(function()
+			if sw.AboveSpinner.Navigation.CloseButton.Visible and Spinner then Spinner:Close() end
+		end)
+		return
+	end
+	if not CFG.AUTO_GACHA then return end
+	if lp.Data.Level.Value < CFG.GACHA_MIN_LEVEL then return end -- เลเวลยังไม่ถึงเงื่อนไข
+	if beli() < CFG.GACHA_PRICE then return end                   -- เงินยังไม่พอ
+	if tick() - lastGacha < (gachaFails > 0 and 30 or 3) then return end
+	lastGacha = tick()
+	if buyFruit() then gachaFails = 0 else gachaFails = math.min(gachaFails + 1, 5) end
+end
+
+task.spawn(function()
+	while task.wait(1) do
+		pcall(function()
+			if lp:FindFirstChild("Data") then
+				gachaStep()
+				if CFG.AUTO_STORE then storeFruits() end
+			end
+		end)
+	end
+end)
+
+local taken = nil
+
+local function step()
+	if not alive() or not hrp() then return end
+	local lv = lp.Data.Level.Value
+
+	if lv >= CFG.MAX_LEVEL then
+		ON = false
+		status = "เลเวลเต็มแล้ว (" .. lv .. ")"
+		return
+	end
+
+	-- ปลดล็อค/ข้ามทะเลอัตโนมัติ (ทำเควสต์+ตีบอสเอง)
+	if tick() > blockedUntil and unlockStep(lv) then return end
+
+	local q = pickQuest(lv)
+	if not q then status = "ไม่พบเควสต์" return end
+	local key = q.QuestName .. ":" .. q.Id
+
+	if hasQuest() then
+		if taken ~= key then
+			-- เลเวลเปลี่ยนจนเควสต์ใหม่ดีกว่า (หรือเควสต์ค้างจากก่อนรัน) -> ยกเลิกแล้วรับใหม่
+			do
+				CommF:InvokeServer("AbandonQuest")
+				taken, seenUntil = nil, 0
+				task.wait(1)
+				return
+			end
+			taken = key
+		end
+	else
+		status = "ไปรับเควสต์ " .. q.QuestName
+		flyTo(CFrame.new(q.Pos) * CFrame.new(0, 4, 2))
+		local r = hrp()
+		if r and (q.Pos - r.Position).Magnitude <= 8 then
+			task.wait(1)
+			CommF:InvokeServer("StartQuest", q.QuestName, q.Id)
+			assumedUntil = tick() + 75
+			taken = key
+			task.wait(0.5)
+		end
+		return
+	end
+
+	farmMob(q.Mob, lv)
+end
+
+task.spawn(function()
+	while task.wait(0.1) do
+		if ON then
+			local ok, err = pcall(step)
+			if not ok then warn("[AutoLevel]", err) end
+		else
+			local r = hrp()
+			if r and r:FindFirstChild("AL_Float") then r.AL_Float:Destroy() end
+		end
+	end
+end)
+
+------------------------------------------------------------------ ปุ่มกดทีเดียว
+local gui = Instance.new("ScreenGui")
+gui.Name = "AutoLevelGui"
+gui.ResetOnSpawn = false
+gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+local btn = Instance.new("TextButton", gui)
+btn.Size = UDim2.fromOffset(240, 76)
+btn.Position = UDim2.new(0, 12, 0.35, 0)
+btn.TextColor3 = Color3.new(1, 1, 1)
+btn.TextSize = 12
+btn.TextWrapped = true
+btn.Active, btn.Draggable = true, true
+
+local function refresh()
+	btn.BackgroundColor3 = ON and Color3.fromRGB(40, 150, 70) or Color3.fromRGB(180, 40, 40)
+	btn.Text = (ON and "ฟาร์ม: เปิด\n" or "ฟาร์ม: ปิด\n") .. status .. (dbg ~= "" and ("\n[" .. dbg .. "]") or "")
+end
+btn.MouseButton1Click:Connect(function()
+	ON = not ON
+	taken = nil
+	refresh()
+end)
+task.spawn(function()
+	while task.wait(0.5) do refresh() end
+end)
