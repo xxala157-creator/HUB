@@ -210,6 +210,7 @@ local TeleportService = game:GetService("TeleportService")
 local teleportRetryCount = {}
 local MAX_TELEPORT_RETRIES = 2
 local rejoinBusy = false
+local promptRejoinAttempted = false
 
 local function handleTeleportInitFailed(player, result, errorMessage, targetPlaceId, teleportOptions)
 	if player ~= lp then return end
@@ -266,23 +267,33 @@ local function requestRejoin(prompt)
 		if label and label:IsA("TextLabel") then message = label.Text end
 	end)
 	local lowerMessage = message:lower()
-	if lowerMessage:find("teleport", 1, true)
+	local isTeleportError = lowerMessage:find("teleport", 1, true)
 		or lowerMessage:find("773", 1, true)
-		or lowerMessage:find("769", 1, true) then
-		warn("[AutoLevel] Teleport error prompt detected; handled by TeleportInitFailed when available:", message)
+		or lowerMessage:find("769", 1, true)
+
+	-- ErrorPrompt ที่เกิดขึ้นเองระหว่างเล่นไม่ได้แปลว่า TeleportInitFailed
+	-- ลองกลับเข้า Place ปัจจุบันได้เพียงครั้งเดียว เพื่อป้องกันวงจรวาร์ปซ้ำ
+	if promptRejoinAttempted then
+		warn("[AutoLevel] ErrorPrompt appeared again; automatic rejoin already used. Manual reconnect may be required:", message)
+		status = "เชื่อมต่อล้มเหลวซ้ำ กรุณากดออกแล้วเข้าเกมใหม่"
 		return
 	end
 
+	promptRejoinAttempted = true
 	rejoinBusy = true
-	status = "พบข้อผิดพลาดการเชื่อมต่อ กำลังลองเข้าเซิร์ฟเวอร์ใหม่"
-	warn("[AutoLevel] Non-teleport ErrorPrompt detected; attempting one rejoin...")
-	task.delay(4, function()
+	if isTeleportError then
+		status = "พบ Error 773/769 ระหว่างเล่น กำลังลองเข้าเกมเดิม 1 ครั้ง"
+	else
+		status = "พบข้อผิดพลาดการเชื่อมต่อ กำลังลองเข้าเกมเดิม 1 ครั้ง"
+	end
+	warn("[AutoLevel] ErrorPrompt detected; one rejoin attempt to current PlaceId:", message)
+	task.delay(5, function()
 		local ok, err = pcall(function()
 			TeleportService:Teleport(game.PlaceId, lp)
 		end)
 		if not ok then
-			warn("[AutoLevel] Rejoin failed:", err)
-			status = "รีจอยน์ไม่สำเร็จ กรุณาเข้าเกมใหม่"
+			warn("[AutoLevel] Rejoin call failed:", err)
+			status = "รีจอยน์ไม่สำเร็จ กรุณากดออกแล้วเข้าเกมใหม่"
 			rejoinBusy = false
 		end
 	end)
