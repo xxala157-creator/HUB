@@ -205,9 +205,59 @@ lp.Idled:Connect(function()
 	VU:ClickButton2(Vector2.new())
 end)
 
--- รีจอยน์เมื่อ ErrorPrompt ปรากฏ ทั้งกรณีเพิ่งสร้างและมีอยู่ก่อนแล้ว
--- จะเข้า Place เดิมแต่เป็นเซิร์ฟเวอร์ใหม่; การกลับเซิร์ฟเวอร์เดิมอาจทำไม่ได้เมื่อเซิร์ฟเวอร์หลุด
+-- จัดการ Teleport ล้มเหลว: เก็บสาเหตุและลองใหม่เฉพาะข้อผิดพลาดชั่วคราวแบบจำกัดครั้ง
+local TeleportService = game:GetService("TeleportService")
+local teleportRetryCount = {}
+local MAX_TELEPORT_RETRIES = 2
 local rejoinBusy = false
+
+local function handleTeleportInitFailed(player, result, errorMessage, targetPlaceId, teleportOptions)
+	if player ~= lp then return end
+
+	local resultName = (result and result.Name) or tostring(result)
+	local message = tostring(errorMessage or "")
+	local lowerMessage = message:lower()
+	warn("[AutoLevel] TeleportInitFailed:", resultName, message, "PlaceId:", targetPlaceId)
+
+	-- ปลายทางถูกจำกัด/ไม่ได้รับอนุญาต: การลองซ้ำไม่สามารถแก้สิทธิ์การเข้าได้
+	if lowerMessage:find("restricted", 1, true)
+		or lowerMessage:find("unauthorized", 1, true)
+		or lowerMessage:find("not authorized", 1, true) then
+		status = "วาร์ปถูกปฏิเสธ: ปลายทางจำกัดสิทธิ์ (773)"
+		teleportRetryCount[targetPlaceId] = nil
+		return
+	end
+
+	local attempts = teleportRetryCount[targetPlaceId] or 0
+	if attempts >= MAX_TELEPORT_RETRIES then
+		status = "วาร์ปล้มเหลวหลังลองใหม่ " .. MAX_TELEPORT_RETRIES .. " ครั้ง"
+		warn("[AutoLevel] Teleport retry limit reached; stopping retries.")
+		teleportRetryCount[targetPlaceId] = nil
+		return
+	end
+
+	attempts += 1
+	teleportRetryCount[targetPlaceId] = attempts
+	local delaySeconds = (resultName == "Flooded") and 15 or (attempts * 3)
+	status = "วาร์ปมีปัญหา กำลังลองใหม่ " .. attempts .. "/" .. MAX_TELEPORT_RETRIES
+	task.delay(delaySeconds, function()
+		if not lp or not lp.Parent then return end
+		local ok, err = pcall(function()
+			if teleportOptions then
+				TeleportService:Teleport(targetPlaceId, lp, teleportOptions)
+			else
+				TeleportService:Teleport(targetPlaceId, lp)
+			end
+		end)
+		if not ok then
+			warn("[AutoLevel] Teleport retry call failed:", err)
+		end
+	end)
+end
+
+TeleportService.TeleportInitFailed:Connect(handleTeleportInitFailed)
+
+-- รีจอยน์เมื่อเกิด ErrorPrompt ที่ไม่ใช่ข้อความผิดพลาดจาก Teleport
 local function requestRejoin(prompt)
 	if rejoinBusy or not prompt or prompt.Name ~= "ErrorPrompt" then return end
 	local message = ""
@@ -215,16 +265,24 @@ local function requestRejoin(prompt)
 		local label = prompt:FindFirstChild("ErrorMessage", true)
 		if label and label:IsA("TextLabel") then message = label.Text end
 	end)
-	if message:lower():find("teleport", 1, true) then return end
+	local lowerMessage = message:lower()
+	if lowerMessage:find("teleport", 1, true)
+		or lowerMessage:find("773", 1, true)
+		or lowerMessage:find("769", 1, true) then
+		warn("[AutoLevel] Teleport error prompt detected; handled by TeleportInitFailed when available:", message)
+		return
+	end
 
 	rejoinBusy = true
-	warn("[AutoLevel] ErrorPrompt detected; attempting to rejoin...")
-	task.delay(2, function()
+	status = "พบข้อผิดพลาดการเชื่อมต่อ กำลังลองเข้าเซิร์ฟเวอร์ใหม่"
+	warn("[AutoLevel] Non-teleport ErrorPrompt detected; attempting one rejoin...")
+	task.delay(4, function()
 		local ok, err = pcall(function()
-			game:GetService("TeleportService"):Teleport(game.PlaceId, lp)
+			TeleportService:Teleport(game.PlaceId, lp)
 		end)
 		if not ok then
 			warn("[AutoLevel] Rejoin failed:", err)
+			status = "รีจอยน์ไม่สำเร็จ กรุณาเข้าเกมใหม่"
 			rejoinBusy = false
 		end
 	end)
