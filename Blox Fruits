@@ -4,6 +4,13 @@
     ตีมอน         = RegisterAttack + RegisterHit (แบบไม่เล่นอนิเมชัน)
     หาจุดเกิดมอน = workspace._WorldOrigin.EnemySpawns
 
+  v10: แก้ระบบสุ่มผล: ตัวแปรสถานะประกาศหลังฟังก์ชันที่เขียนค่า (ข้อความไปลง global), ผลที่กินแล้วถูกนับเป็นผลเก็บได้,
+	   อ่านคลังซ้ำถี่เกินไป, ผลซ้ำค้างจนสุ่มต่อไม่ได้
+	   เพิ่มระบบทิ้งผล (CFG.FRUIT_DROP_MODE / CFG.DROP_CALLS) *คำสั่งทิ้งยังไม่ยืนยันกับเกม* สคริปต์ลองแล้วตรวจว่าผลหายจริงก่อนจำ
+	   เพิ่มแถบเลือกอาวุธล่างสุดของ HUD: 1 หมัด / 2 ดาบ / 3 ผลปีศาจ (อันที่เลือกเรืองเหลือง ที่เหลือเทา)
+	   ระบบทำอาวุธเหลือเฉพาะ หมัด 6 + ดาบ 4 ตามลิสต์ (WPN.goals); เควสต์เผ่า V3 รับ/ส่งมอบได้ทุกเผ่า (ยกเว้น Draco)
+       (v10b) ซื้อหมัดจาก NPC ตามชื่อ/รีโมทในสคริปต์เก่าของผู้ใช้ (บินไปหา NPC ห่าง < 8 studs ก่อนยิงรีโมท)
+       (v10c) เพิ่มขั้นตอนได้ดาบ Yama (Elite Hunter 30 + Sealed Katana) และ Tushita (Holy Torch + Longma) พอร์ตจากสคริปต์เก่า
   v9: ระบบทำเผ่า V1->V2 (ทุกเผ่ายกเว้น Draco) และ V2->V3 เฉพาะ Human / Mink / Cyborg
       ไม่รองรับ Fishman (ต้องขับเรือล่า Sea Beast), Skypiea/Ghoul (ต้องล่าผู้เล่น), Draco
       ทำงานเฉพาะใน Sea 2 ต้องมี Beli 500k (V2) และ 2M (V3) ยังไม่เคยทดสอบในเกมจริง
@@ -22,12 +29,12 @@ local CFG = {
 	SPEED = 120,      -- ความเร็วบิน (ถ้ายังโดนดึงกลับให้ลดอีก เช่น 90)
 	HEIGHT = 18,      -- ลอยเหนือมอนกี่ studs
 	BRING = true,     -- ดึงมอนที่ชื่อเดียวกันมารวมกัน
-	WEAPON = { "Melee", "Sword" }, -- ลำดับอาวุธที่ใช้ตี
+	-- อาวุธที่ใช้ตีเลือกจากปุ่มบน HUD (1 หมัด / 2 ดาบ / 3 ผลปีศาจ) ค่าเริ่มต้น = หมัด
 	AUTO_START = true,
 	AUTO_STATS = true,       -- อัปสเตตัสอัตโนมัติ
 	STAT_CAP = 2800,         -- อิงเพดานที่พบใน ArMON HUB; ปรับได้ตามเพดานจริงของเกม
 	PROGRESSION_ENABLED = true, -- ไม่หยุดเมื่อเลเวลเต็ม; ตรวจเป้าหมายถัดไป
-	PROGRESSION_TARGET = "Death Step", -- เป้าหมายแรกของระบบ Endgame (ขยายรายการได้)
+	AUTO_TRAIN_MASTERY = true, -- ฝึก mastery หมัดที่ต้องใช้ทำเป้าหมายอาวุธ (ทับปุ่มเลือกอาวุธเป็นช่วง ๆ)
 
 	-- สุ่มผลปีศาจอัตโนมัติ (ตรงกับเงื่อนไขของเกม: เลเวลถึง + เงินพอ)
 	AUTO_GACHA = true,
@@ -35,6 +42,13 @@ local CFG = {
 	GACHA_PRICE = 25000,       -- ราคาสุ่ม 1 ครั้ง (ปรับตามราคาในเกมถ้าไม่ตรง)
 	GACHA_BOX = "ZiolesGacha", -- ชื่อกล่องสุ่ม (ตามสคริปต์ ArMON Hub)
 	AUTO_STORE = true,         -- เก็บผลที่ได้เข้าคลัง (Inventory) อัตโนมัติ
+
+	-- ระบบทิ้งผล
+	FRUIT_DROP_MODE = "duplicate", -- "off" | "duplicate" (ทิ้งผลซ้ำที่เก็บเข้าคลังไม่ได้) | "non_target" (ทิ้งทุกผลที่ไม่อยู่ใน GACHA_TARGET_FRUITS)
+	-- คำสั่งทิ้งผล: *ยังไม่ยืนยันกับเกม* สคริปต์ลองทีละรายการ แล้วตรวจว่าผลหายจากตัวจริงจึงจำอันที่ใช้ได้
+	-- "$TOOL" = ตัว Tool ผล, "$NAME" = ชื่อ Tool, "$ORIG" = OriginalName (ถ้ามี)
+	DROP_CALLS = { { "DropFruit" }, { "DropFruit", "$TOOL" } },
+	DROP_TRY_BUTTON = true, -- สำรอง: กดปุ่มข้อความ "Drop" บนจอถ้ามี
 	AUTO_RACE_V3 = true,       -- ทำเควสต์เผ่า V1->V3 อัตโนมัติ (Sea 2; ดูรายชื่อเผ่าที่รองรับในหัวไฟล์)
 	GACHA_TARGET_FRUITS = { "Dragon", "Kitsune", "Dough", "Gas", "Control" }, -- เป้าหมาย 5 ผล
 	GACHA_RETRY_TIMEOUT = 60,  -- รอผลสุ่ม/การเก็บเข้าคลังก่อนลองใหม่
@@ -490,28 +504,43 @@ local function spawnPart(mob)
 	return best
 end
 
-local preferredWeapon = nil -- เลือกอาวุธสำหรับเป้าหมายควบคู่กับการฟาร์มเลเวล
+-- ปุ่มเลือกอาวุธบน HUD: 1 = Melee, 2 = Sword, 3 = Blox Fruit (พลังผลที่กินแล้ว)
+local WPN = {
+	tips = { "Melee", "Sword", "Blox Fruit" },
+	slot = math.clamp(tonumber(runtimeEnv.__AL_WEAPON_SLOT) or 1, 1, 3),
+}
+-- ไอเทมผลที่ยังไม่ได้กิน (เก็บคลัง/ทิ้งได้) ต่างจากพลังผลที่กินแล้ว ซึ่งเป็น Tool ToolTip "Blox Fruit" เหมือนกัน
+function WPN.isFruitItem(t)
+	return t:IsA("Tool") and (t.Name:find("Fruit") ~= nil or t:GetAttribute("OriginalName") ~= nil)
+end
+function WPN.matches(t, tip)
+	if not t:IsA("Tool") or t.ToolTip ~= tip then return false end
+	return not (tip == "Blox Fruit" and WPN.isFruitItem(t))
+end
+
+local preferredWeapon = nil -- ชื่อ Tool ที่ต้องฝึก mastery (ตั้งโดยระบบเป้าหมายอาวุธ)
 local function equip()
 	local c = lp.Character
-	if not c then return end
-	if preferredWeapon then
-		local preferred = c:FindFirstChild(preferredWeapon) or lp.Backpack:FindFirstChild(preferredWeapon)
-		if preferred then
-			if preferred.Parent == lp.Backpack then c.Humanoid:EquipTool(preferred) end
+	local hum = c and c:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
+	if preferredWeapon and CFG.AUTO_TRAIN_MASTERY then
+		local p = c:FindFirstChild(preferredWeapon) or lp.Backpack:FindFirstChild(preferredWeapon)
+		if p then
+			if p.Parent == lp.Backpack then hum:EquipTool(p) end
 			return
 		end
 	end
-	for _, tip in ipairs(CFG.WEAPON) do
-		for _, t in ipairs(c:GetChildren()) do
-			if t:IsA("Tool") and t.ToolTip == tip then return end
-		end
-		for _, t in ipairs(lp.Backpack:GetChildren()) do
-			if t:IsA("Tool") and t.ToolTip == tip then
-				c.Humanoid:EquipTool(t)
-				return
-			end
+	local tip = WPN.tips[WPN.slot]
+	for _, t in ipairs(c:GetChildren()) do
+		if WPN.matches(t, tip) then return end
+	end
+	for _, t in ipairs(lp.Backpack:GetChildren()) do
+		if WPN.matches(t, tip) then
+			hum:EquipTool(t)
+			return
 		end
 	end
+	if WPN.load then WPN.load(tip) end
 end
 
 local RegAttack, RegHit
@@ -591,6 +620,37 @@ local function remote(...)
 	local ok, res = pcall(function() return CommF:InvokeServer(unpack(args)) end)
 	return ok and res or nil
 end
+
+-- อ่าน Inventory แบบแคช 2 วินาที (ล้มเหลวก็รอ 2 วินาทีก่อนลองใหม่ ไม่ยิงรีโมทรัว)
+local getInv
+do
+	local cache, at = nil, 0
+	getInv = function(force)
+		if not force and tick() - at < 2 then return cache end
+		at = tick()
+		local inv = remote("getInventory")
+		cache = type(inv) == "table" and inv or nil
+		return cache
+	end
+end
+
+-- โหลดดาบจากคลังมาไว้ในกระเป๋า (ใช้เมื่อเลือกปุ่ม 2 แต่ไม่มีดาบในกระเป๋า) ชื่อรีโมท LoadItem ยังไม่ยืนยันกับเกม
+WPN.loadAt = 0
+function WPN.load(tip)
+	if tip ~= "Sword" or tick() - WPN.loadAt < 5 then return end
+	WPN.loadAt = tick()
+	local inv = getInv()
+	if not inv then return end
+	local order = { ["Cursed Dual Katana"] = 1, Tushita = 2, Yama = 3, Saber = 4 }
+	local best, rank = nil, 99
+	for _, it in pairs(inv) do
+		if type(it) == "table" and it.Type == "Sword" and it.Name then
+			local r = order[it.Name] or 50
+			if r < rank then best, rank = it.Name, r end
+		end
+	end
+	if best then remote("LoadItem", best) end
+end
 -- ถามสถานะเควสต์แบบแคช 1 วินาที (กันยิงรีโมทถี่เกินไป)
 local qcache = {}
 local function query(...)
@@ -622,15 +682,54 @@ local function ownedTool(name)
 		or (lp.Character and lp.Character:FindFirstChild(name))
 end
 
-local function toolMastery(name)
-	local tool = ownedTool(name)
-	if not tool then return nil end
-	local value = tool:FindFirstChild("Level") or tool:FindFirstChild("Mastery")
-	if value and (value:IsA("IntValue") or value:IsA("NumberValue")) then
-		return tonumber(value.Value)
+-- ชื่อ Tool ของหมัดพื้นฐานมีทั้งชื่อเก่า/ใหม่ จึงลองทั้งสองชื่อ (ยังไม่ยืนยันกับเกมจริง แก้ได้ที่นี่)
+WPN.aliases = {
+	["Dark Step"] = { "Black Leg" },
+	["Electro"] = { "Electric" },
+	["Water Kung Fu"] = { "Fishman Karate" },
+	["Dragon Breath"] = { "Dragon Claw" },
+}
+
+function WPN.ownedAny(name)
+	local t = ownedTool(name)
+	if t then return t end
+	for _, alt in ipairs(WPN.aliases[name] or {}) do
+		t = ownedTool(alt)
+		if t then return t end
 	end
-	local attr = tool:GetAttribute("Level") or tool:GetAttribute("Mastery")
-	return tonumber(attr)
+	return nil
+end
+
+function WPN.mastery(name)
+	local t = WPN.ownedAny(name)
+	if not t then return nil end
+	local v = t:FindFirstChild("Level") or t:FindFirstChild("Mastery")
+	if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then return tonumber(v.Value) end
+	return tonumber(t:GetAttribute("Level") or t:GetAttribute("Mastery"))
+end
+
+-- มีอาวุธนี้แล้วหรือยัง: Tool ในกระเป๋า/มือ หรือชื่อเดียวกันในคลัง (ดาบอยู่ในคลัง)
+function WPN.owns(name)
+	if WPN.ownedAny(name) then return true end
+	local inv = getInv()
+	if inv then
+		for _, it in pairs(inv) do
+			if type(it) == "table" and it.Name == name then return true end
+		end
+	end
+	return false
+end
+
+function WPN.material(name)
+	local n, inv = 0, getInv()
+	if inv then
+		for _, it in pairs(inv) do
+			if type(it) == "table" and it.Name == name and it.Type == "Material" then
+				n = n + math.max(1, tonumber(it.Count) or 1)
+			end
+		end
+	end
+	return n
 end
 
 local function currentSea()
@@ -642,76 +741,334 @@ end
 -- ฟังก์ชันบอสประกาศล่วงหน้า เพราะตัวจริงอยู่ถัดลงไปในไฟล์
 local findBoss, fightBoss, waitBoss
 
--- คืน true เมื่อระบบจัดการเป้าหมายนี้ในรอบปัจจุบันแล้ว
--- การซื้อ/ปลดล็อกที่ต้องยืนยันกับ NPC หรือข้อมูลที่เกมไม่เปิดเผย จะไม่เดาความสำเร็จแทนผู้เล่น
-local function progressionStep(lv)
-	if not CFG.PROGRESSION_ENABLED then return false end
-	local sea = currentSea()
-	local target = CFG.PROGRESSION_TARGET
+-- เป้าหมายอาวุธ: หมัด 6 + ดาบ 4 ตามลิสต์ผู้ใช้เท่านั้น
+-- ชื่อ NPC + ชื่อรีโมทซื้อ + ลำดับคำสั่ง อ้างอิงจากสคริปต์เก่าของผู้ใช้ (Fighting Shop) ซึ่งซื้อได้เมื่อยืนห่าง NPC < 8 studs
+-- beli / frags / ค่า mastery / key / mats *ยังไม่ยืนยัน* (สคริปต์เก่าให้เซิร์ฟเวอร์ตัดสินเอง) แก้ได้ที่ตารางนี้ที่เดียว
+-- Yama/Tushita มีขั้นตอนได้มา (fetch); Saber และ Cursed Dual Katana ยังไม่มี: ระบบตรวจว่ามีแล้วหรือไม่ และปุ่ม 2 โหลดดาบจากคลัง
 
-	if target == "Death Step" then
-		if ownedTool("Death Step") then
-			progressionStatus = "Death Step ได้รับแล้ว; เป้าหมายนี้เสร็จสมบูรณ์"
-			preferredWeapon = nil
-			return true
-		end
+-- หมัดพื้นฐานที่ต้องมีก่อน (ไม่ใช่เป้าหมาย): ถ้ายังไม่มีระบบจะไปซื้อจาก NPC ให้เอง
+WPN.bases = {
+	["Dark Step"] = { npc = "Dark Step Teacher", calls = { { "BuyBlackLeg" } } },
+	["Electro"] = { npc = "Mad Scientist", calls = { { "BuyElectro" } } },
+	["Water Kung Fu"] = { npc = "Water Kung-fu Teacher", calls = { { "BuyFishmanKarate" } } },
+	["Dragon Breath"] = { npc = "Sabi", calls = { { "BlackbeardReward", "DragonClaw", "1" }, { "BlackbeardReward", "DragonClaw", "2" } } },
+}
 
-		local darkMastery = toolMastery("Dark Step")
-		if not ownedTool("Dark Step") then
-			progressionStatus = (sea == 1) and "ต้องปลดล็อก Dark Step ก่อน; ฟาร์มเลเวลต่อ"
-				or "ยังไม่มี Dark Step; ต้องปลดล็อกก่อนทำ Death Step"
-			preferredWeapon = nil
-			return false
-		end
-
-		if sea == 1 then
-			progressionStatus = (lv < 700) and "เตรียมตัว: ฟาร์มเลเวลเพื่อเข้า Sea 2"
-				or "ต้องเข้า Sea 2 เพื่อทำเงื่อนไข Death Step"
-			preferredWeapon = (darkMastery and darkMastery < 400) and "Dark Step" or nil
-			return false
-		end
-
-		if not darkMastery or darkMastery < 400 then
-			progressionStatus = "ฝึก Dark Step: " .. tostring(darkMastery or 0) .. "/400 (ทำควบคู่กับฟาร์มเลเวล)"
-			preferredWeapon = "Dark Step"
-			return false
-		end
-
-		if not haveTool("Library Key") then
-			if sea == 2 then
-				-- ถ้าเลเวลยังไม่ตัน ให้สลับทำเป้าหมายย่อยเป็นช่วง ๆ ไม่ยึดเวลาฟาร์มทั้งหมด
-				if lv < CFG.MAX_LEVEL and tick() - lastKeyAttempt < 1.5 then return false end
-				lastKeyAttempt = tick()
-				local boss = findBoss("Awakened Ice Admiral")
-				if boss then
-					progressionStatus = "กำลังตามหา Library Key จาก Awakened Ice Admiral"
-					fightBoss(boss)
-				else
-					progressionStatus = "รอ Awakened Ice Admiral เพื่อหา Library Key"
-					waitBoss("Awakened Ice Admiral")
-				end
-				return true
+-- ดาบ Yama / Tushita: พอร์ตจากสคริปต์เก่าของผู้ใช้ (GetYama / GetTushita) ทั้งคู่ทำงานใน Sea 3 ยังไม่เคยทดสอบในเกมจริง
+-- คืน state, text แบบเดียวกับ WPN.eval
+WPN.qt, WPN.qtAt = "", 0
+function WPN.questMentions(name)
+	if tick() - WPN.qtAt > 1 then
+		WPN.qtAt = tick()
+		local buf = {}
+		local pg = lp:FindFirstChild("PlayerGui")
+		if pg then
+			for _, d in ipairs(pg:GetDescendants()) do
+				if d:IsA("TextLabel") and d.Text ~= "" and shown(d) then buf[#buf + 1] = d.Text end
 			end
-			progressionStatus = "ต้องใช้ Library Key จาก Sea 2; กลับไปเปิดห้อง Ice Castle ก่อน"
-			preferredWeapon = nil
-			return true
 		end
+		WPN.qt = table.concat(buf, " | "):lower()
+	end
+	return WPN.qt:find(tostring(name):lower(), 1, true) ~= nil
+end
 
-		local money, fragments = 0, 0
-		pcall(function() money = lp.Data.Beli.Value end)
-		pcall(function() fragments = lp.Data.Fragments.Value end)
-		if money < 2500000 or fragments < 5000 then
-			progressionStatus = ("เตรียม Death Step: Beli %s/2,500,000 | Fragments %s/5,000"):format(tostring(money), tostring(fragments))
-			preferredWeapon = nil
-			return false
+WPN.ELITES = { "Deandre", "Urban", "Diablo" }
+WPN.eliteTakeAt, WPN.eliteProg, WPN.eliteProgAt = 0, nil, 0
+function WPN.getYama(goal, lv)
+	if currentSea() ~= 3 then return "blocked", "Yama: ต้องอยู่ Sea 3" end
+	-- ความคืบหน้า Elite Hunter (อ่านทุก 3 วินาที)
+	if tick() - WPN.eliteProgAt > 3 then
+		WPN.eliteProgAt = tick()
+		WPN.eliteProg = tonumber(remote("EliteHunter", "Progress"))
+	end
+	local prog = WPN.eliteProg
+	if not prog then return "blocked", "Yama: อ่านความคืบหน้า Elite Hunter ไม่ได้" end
+
+	if prog < 30 then
+		local boss
+		for _, n in ipairs(WPN.ELITES) do
+			boss = findBoss(n)
+			if boss then break end
 		end
-
-		progressionStatus = "เงื่อนไขพร้อม: ใช้ Library Key เปิดห้อง Phoeyu แล้วซื้อ Death Step"
-		preferredWeapon = nil
-		return true
+		if not boss then
+			-- ยังไม่มีบอส: รับเควสต์ Elite Hunter เพื่อให้บอสเกิด
+			if tick() - WPN.eliteTakeAt > 6 then
+				WPN.eliteTakeAt = tick()
+				remote("EliteHunter")
+			end
+			return "active", ("Yama: Elite Hunter %d/30 | รับเควสต์/รอบอสเกิด"):format(prog)
+		end
+		if not WPN.questMentions(boss.Name) and tick() - WPN.eliteTakeAt > 6 then
+			WPN.eliteTakeAt = tick()
+			if hasQuest() then remote("AbandonQuest") end
+			remote("EliteHunter")
+		end
+		fightBoss(boss)
+		return "active", ("Yama: ปราบ Elite %s | %d/30"):format(boss.Name, prog)
 	end
 
-	progressionStatus = "ยังไม่มีตัวตรวจสอบสำหรับเป้าหมาย " .. tostring(target)
+	-- ครบ 30: ไปดึง Sealed Katana ที่น้ำตก (ต้องล้ม Ghost ที่เกิดก่อน)
+	local map = workspace:FindFirstChild("Map")
+	local wf = map and map:FindFirstChild("Waterfall")
+	local sk = wf and wf:FindFirstChild("SealedKatana")
+	local r = hrp()
+	if not r then return "blocked", "Yama: ไม่มีตัวละคร" end
+	if not sk then
+		flyTo(CFrame.new(5251.900390625, 17.18115234375, 453.6025390625))
+		return "active", "Yama: ไปน้ำตก (Sealed Katana)"
+	end
+	if (sk.WorldPivot.Position - r.Position).Magnitude > 50 then
+		flyTo(sk.WorldPivot)
+		return "active", "Yama: ไปหา Sealed Katana"
+	end
+	if workspace.Enemies:FindFirstChild("Ghost") then
+		farmMob("Ghost", lv)
+		return "active", "Yama: ปราบ Ghost"
+	end
+	pcall(function() fireclickdetector(sk.Hitbox.ClickDetector) end)
+	return "active", "Yama: ดึง Sealed Katana"
+end
+
+-- Hitbox ของเควสต์ Tushita (อยู่ใน Waterfall.IslandModel หรือหลุดไปอยู่ nil instances ที่พิกัดเฉพาะ)
+WPN.hbCache, WPN.hbAt = nil, 0
+function WPN.tushitaHitbox()
+	local map = workspace:FindFirstChild("Map")
+	local wf = map and map:FindFirstChild("Waterfall")
+	local isl = wf and wf:FindFirstChild("IslandModel")
+	local hb = isl and isl:FindFirstChild("Hitbox", true)
+	if hb then return hb end
+	if tick() - WPN.hbAt < 5 then return WPN.hbCache end
+	WPN.hbAt, WPN.hbCache = tick(), nil
+	if getnilinstances then
+		local want = Vector3.new(5713.53759765625, 38.38311767578125, 255.2017059326172)
+		for _, i in ipairs(getnilinstances()) do
+			if i.Name == "Hitbox" and i:IsA("BasePart") and (i.Position - want).Magnitude == 0 then
+				WPN.hbCache = i
+				break
+			end
+		end
+	end
+	return WPN.hbCache
+end
+
+function WPN.torchUnlit()
+	local ok, res = pcall(function()
+		for _, tor in ipairs(workspace.Map.Turtle.QuestTorches:GetChildren()) do
+			if tor:IsA("MeshPart") and not tor.Particles.Main.Enabled then return true end
+		end
+		return false
+	end)
+	return ok and res
+end
+
+WPN.tushProg, WPN.tushProgAt = nil, 0
+function WPN.getTushita(goal, lv)
+	if currentSea() ~= 3 then return "blocked", "Tushita: ต้องอยู่ Sea 3" end
+	if tick() - WPN.tushProgAt > 3 then
+		WPN.tushProgAt = tick()
+		WPN.tushProg = remote("TushitaProgress")
+	end
+	local prog = WPN.tushProg
+	if type(prog) ~= "table" then return "blocked", "Tushita: อ่านความคืบหน้าไม่ได้" end
+
+	if prog.OpenedDoor then
+		local boss = findBoss("Longma")
+		if boss then
+			fightBoss(boss)
+			return "active", "Tushita: ปราบ Longma"
+		end
+		waitBoss("Longma")
+		return "active", "Tushita: รอ Longma เกิด"
+	end
+
+	local hb = WPN.tushitaHitbox()
+	if not hb then
+		flyTo(CFrame.new(5677.541015625, 28.533447265625, 357.9483642578125))
+		return "active", "Tushita: ไปหา Hitbox เควสต์"
+	end
+	if hb:FindFirstChild("TouchInterest") then
+		if not haveTool("Holy Torch") then
+			flyTo(hb.CFrame)
+			pcall(function()
+				local r = hrp()
+				firetouchinterest(r, hb, 0)
+				firetouchinterest(r, hb, 1)
+			end)
+			return "active", "Tushita: เก็บ Holy Torch"
+		end
+		local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+		local tool = lp.Backpack:FindFirstChild("Holy Torch")
+		if tool and hum then hum:EquipTool(tool) end
+		if WPN.torchUnlit() then
+			for i = 1, 5 do remote("TushitaProgress", "Torch", i) end
+			task.wait(2)
+		end
+		return "active", "Tushita: จุดคบเพลิง"
+	end
+	return "blocked", "Tushita: Rip Indra ยังไม่เกิด (รอ)"
+end
+
+WPN.goals = {
+	{ name = "Superhuman", npc = "Martial Arts Master", calls = { { "BuySuperhuman" } }, beli = 3000000, frags = 0,
+	  need = { { "Dark Step", 300 }, { "Electro", 300 }, { "Water Kung Fu", 300 }, { "Dragon Breath", 300 } } },
+	{ name = "Death Step", npc = "Phoeyu, the Reformed", calls = { { "BuyDeathStep" } }, beli = 2500000, frags = 5000,
+	  need = { { "Dark Step", 400 } },
+	  key = { tool = "Library Key", boss = "Awakened Ice Admiral", sea = 2 } },
+	{ name = "Sharkman Karate", npc = "Sharkman Teacher", calls = { { "BuySharkmanKarate" } }, beli = 2500000, frags = 5000,
+	  need = { { "Water Kung Fu", 400 } },
+	  key = { tool = "Water Key", boss = "Tide Keeper", sea = 2 } },
+	{ name = "Electric Claw", npc = "Previous Hero", calls = { { "BuyElectricClaw" } }, beli = 3000000, frags = 5000,
+	  need = { { "Electro", 400 } } },
+	{ name = "Dragon Talon", npc = "Uzoth", calls = { { "BuyDragonTalon" } }, beli = 3000000, frags = 5000,
+	  need = { { "Dragon Breath", 400 } } },
+	{ name = "God Human", npc = "Ancient Monk", calls = { { "BuyGodhuman" } }, beli = 5000000, frags = 5000,
+	  need = { { "Superhuman", 400 }, { "Death Step", 400 }, { "Sharkman Karate", 400 }, { "Electric Claw", 400 }, { "Dragon Talon", 400 } },
+	  mats = { ["Fish Tail"] = 20, ["Magma Ore"] = 20, ["Mystic Droplet"] = 10, ["Dragon Scale"] = 10 } },
+	{ name = "Saber" },
+	{ name = "Yama", fetch = WPN.getYama },
+	{ name = "Tushita", fetch = WPN.getTushita },
+	{ name = "Cursed Dual Katana" },
+}
+WPN.lastBuy, WPN.note = {}, {}
+WPN.RETRY = 90 -- วินาที: ซื้อไม่สำเร็จแล้วรอก่อนบินไปลองใหม่ (กันบินไปหา NPC ถี่ตอนเงินไม่พอ)
+
+-- หา NPC แบบเดียวกับสคริปต์เก่า: workspace.NPCs / ReplicatedStorage.NPCs ที่โหลดแล้ว สำรองด้วย NPCManager
+function WPN.findNpc(name)
+	local r = hrp()
+	if not r then return nil end
+	local best, bd
+	for _, folder in ipairs({ workspace:FindFirstChild("NPCs"), RS:FindFirstChild("NPCs") }) do
+		if folder then
+			for _, n in ipairs(folder:GetChildren()) do
+				if n.Name == name and n:GetAttribute("NPCLoaded") and n:GetAttribute("NPCReady")
+					and n:FindFirstChild("HumanoidRootPart") then
+					local d = (n.HumanoidRootPart.Position - r.Position).Magnitude
+					if not bd or d < bd then best, bd = n, d end
+				end
+			end
+		end
+	end
+	if best then return best end
+	local ok, model = pcall(function()
+		return require(RS.NPCManager).getNPCsByName(name)[1]._modelState._instance
+	end)
+	if ok and model and model:FindFirstChild("HumanoidRootPart") then return model end
+	return nil
+end
+
+-- บินไปหา NPC จนห่าง < 8 studs แล้วยิงคำสั่งซื้อ; คืน state, text ("owned" เมื่อได้ของแล้ว)
+function WPN.buyFrom(name, item)
+	if WPN.note[name] and tick() - (WPN.lastBuy[name] or 0) < WPN.RETRY then
+		return "blocked", WPN.note[name]
+	end
+	local r = hrp()
+	local npc = WPN.findNpc(item.npc)
+	if not r or not npc then
+		return "blocked", ("%s: ไม่พบ NPC %s (อาจอยู่คนละ Sea/ยังไม่โหลด)"):format(name, item.npc)
+	end
+	if (npc.HumanoidRootPart.Position - r.Position).Magnitude >= 8 then
+		flyTo(npc.HumanoidRootPart.CFrame * CFrame.new(0, 4, 4))
+		return "active", ("%s: ไปหา %s"):format(name, item.npc)
+	end
+	WPN.lastBuy[name] = tick()
+	local res
+	for _, call in ipairs(item.calls) do
+		res = remote(table.unpack(call))
+	end
+	task.wait(1.5)
+	getInv(true)
+	if WPN.ownedAny(name) then
+		WPN.note[name] = nil
+		return "owned"
+	end
+	WPN.note[name] = ("%s: ซื้อไม่สำเร็จ (เซิร์ฟเวอร์ตอบ %s) | เงื่อนไขอาจไม่ครบ/ต้องเปิดประตู ทำเองในเกม"):format(name, tostring(res))
+	return "blocked", WPN.note[name]
+end
+
+-- คืน state: "owned" | "train" (ฟาร์มต่อโดยใช้ preferredWeapon) | "active" (สคริปต์ยึดรอบนี้) | "blocked" (รอสิ่งที่สคริปต์ทำเองไม่ได้)
+function WPN.eval(goal, lv)
+	if WPN.owns(goal.name) then return "owned" end
+	if goal.fetch then return goal.fetch(goal, lv) end
+	if not goal.calls then
+		return "blocked", goal.name .. ": ยังไม่มี | สคริปต์ยังไม่มีขั้นตอนได้ดาบนี้ (ต้องทำเองในเกม)"
+	end
+
+	for _, req in ipairs(goal.need) do
+		local tool = WPN.ownedAny(req[1])
+		if not tool then
+			local base = WPN.bases[req[1]]
+			if not base then
+				return "blocked", ("%s: ต้องมี %s ก่อน"):format(goal.name, req[1])
+			end
+			local st, tx = WPN.buyFrom(req[1], base)
+			if st == "owned" then
+				return "train", ("%s: ซื้อ %s แล้ว"):format(goal.name, req[1])
+			end
+			return st, tx
+		end
+		local m = WPN.mastery(req[1]) or 0
+		if m < req[2] then
+			if CFG.AUTO_TRAIN_MASTERY then preferredWeapon = tool.Name end
+			return "train", ("%s: ฝึก %s %d/%d (ฟาร์มควบคู่)"):format(goal.name, req[1], math.floor(m), req[2])
+		end
+	end
+
+	for mat, cnt in pairs(goal.mats or {}) do
+		local have = WPN.material(mat)
+		if have < cnt then
+			return "blocked", ("%s: วัตถุดิบ %s %d/%d (ต้องฟาร์มเอง)"):format(goal.name, mat, have, cnt)
+		end
+	end
+
+	local money, frags = 0, 0
+	pcall(function() money = lp.Data.Beli.Value end)
+	pcall(function() frags = lp.Data.Fragments.Value end)
+	if money < goal.beli or frags < goal.frags then
+		return "blocked", ("%s: Beli %s/%s | Fragments %s/%s"):format(
+			goal.name, tostring(money), tostring(goal.beli), tostring(frags), tostring(goal.frags))
+	end
+
+	-- ตามหา key จากบอสเฉพาะเมื่อลองซื้อแล้วไม่สำเร็จ (สคริปต์เก่าซื้อได้โดยไม่เช็ก key เอง)
+	local key = goal.key
+	if key and WPN.note[goal.name] and not haveTool(key.tool) then
+		if currentSea() ~= key.sea then
+			return "blocked", ("%s: ต้องไป Sea %d เพื่อเอา %s"):format(goal.name, key.sea, key.tool)
+		end
+		-- ถ้าเลเวลยังไม่ตัน สลับทำเป้าหมายย่อยเป็นช่วง ๆ ไม่ยึดเวลาฟาร์มทั้งหมด
+		if lv < CFG.MAX_LEVEL and tick() - lastKeyAttempt < 1.5 then
+			return "train", ("%s: ฟาร์มเลเวลสลับกับตาม %s"):format(goal.name, key.tool)
+		end
+		lastKeyAttempt = tick()
+		local boss = findBoss(key.boss)
+		if boss then
+			fightBoss(boss)
+			return "active", ("%s: กำลังตามหา %s จาก %s"):format(goal.name, key.tool, key.boss)
+		end
+		waitBoss(key.boss)
+		return "active", ("%s: รอ %s เกิดเพื่อหา %s"):format(goal.name, key.boss, key.tool)
+	end
+
+	return WPN.buyFrom(goal.name, goal)
+end
+
+-- คืน true เมื่อสคริปต์ยึดรอบนี้ (step() จะไม่ฟาร์มเลเวล); false = ฟาร์มต่อ (อาจมี preferredWeapon ให้ฝึก mastery)
+local function progressionStep(lv)
+	if not CFG.PROGRESSION_ENABLED then return false end
+	preferredWeapon = nil
+	local firstBlocked
+	for _, goal in ipairs(WPN.goals) do
+		local state, text = WPN.eval(goal, lv)
+		if state == "train" then
+			progressionStatus = text
+			return false
+		elseif state == "active" then
+			progressionStatus = text
+			return true
+		elseif state == "blocked" then
+			firstBlocked = firstBlocked or text
+		end
+	end
+	progressionStatus = firstBlocked or "หมัด 6 + ดาบ 4 ครบแล้ว"
 	return false
 end
 local function equipByName(n)
@@ -732,7 +1089,7 @@ local function fruitTools()
 	for _, box in ipairs({ lp.Backpack, lp.Character }) do
 		if box then
 			for _, t in ipairs(box:GetChildren()) do
-				if t:IsA("Tool") and (t.ToolTip == "Blox Fruit" or t.Name:find("Fruit")) then
+				if WPN.isFruitItem(t) then
 					out[#out + 1] = t
 				end
 			end
@@ -946,9 +1303,18 @@ local function unlockStep(lv)
 	return false
 end
 
------------------------------------------------------------------- สุ่มผลปีศาจ + เก็บเข้าคลังอัตโนมัติ
+------------------------------------------------------------------ สุ่มผลปีศาจ + เก็บเข้าคลัง + ทิ้งผล
 local Spinner
 pcall(function() Spinner = require(RS.Controllers.UI.Spinner) end)
+
+-- ต้องประกาศก่อนฟังก์ชันที่เขียนค่านี้ (v9 ประกาศไว้หลัง storeFruits ทำให้ข้อความไปลง global และไม่โชว์บน HUD)
+local gachaStatus = "สุ่มผล: รอตรวจคลัง"
+
+-- สถานะ/ตัวช่วยของระบบทิ้งผล (note ถูกต่อท้ายบรรทัดสุ่มผลบน HUD)
+local Drop = { note = nil, noteAt = 0, works = nil, lastAt = 0, fails = setmetatable({}, { __mode = "k" }) }
+function Drop.say(text)
+	Drop.note, Drop.noteAt = text, tick()
+end
 
 local function beli()
 	local ok, v = pcall(function() return lp.Data.Beli.Value end)
@@ -959,12 +1325,13 @@ local function fruitBaseName(name)
 	name = tostring(name or ""):gsub(" Fruit$", "")
 	-- Inventory ของเกมมักใช้รูปแบบชื่อผล-ผล เช่น Dragon-Dragon
 	local base = name:match("^([^%-]+)") or name
-	return base:gsub("^%s+", ""):gsub("%s+$", "")
+	base = base:gsub("^%s+", ""):gsub("%s+$", "")
+	return base
 end
 
-local function readFruitInventory()
-	local inv = remote("getInventory")
-	if type(inv) ~= "table" then return nil end
+local function readFruitInventory(force)
+	local inv = getInv(force)
+	if not inv then return nil end
 	local counts, total = {}, 0
 	for _, item in pairs(inv) do
 		if type(item) == "table" and item.Type == "Blox Fruit" and item.Name then
@@ -997,158 +1364,234 @@ local function targetFruitProgress()
 	return found, missing, found >= #CFG.GACHA_TARGET_FRUITS, total
 end
 
-local function storeFruits()
-	if not CFG.AUTO_STORE or tick() < holdFruit then return false end
-	local storedAny = false
-	for _, t in ipairs(fruitTools()) do
-		if not t:GetAttribute("AL_Stored") then
-			local short = fruitBaseName(t.Name)
-			local invCounts = readFruitInventory()
-			if invCounts and (invCounts[short] or 0) >= fruitCap() then
-				t:SetAttribute("AL_Duplicate", true)
-				gachaStatus = "สุ่มผล: " .. short .. " เต็มเพดานคลัง (" .. fruitCap() .. ") | ต้องจัดการผลนี้เอง"
-			else
-				t:SetAttribute("AL_Duplicate", nil)
-			local pendingAt = tonumber(t:GetAttribute("AL_StorePendingAt")) or 0
-			if tick() - pendingAt >= 8 then
-				local short = fruitBaseName(t.Name)
-				local beforeCounts = readFruitInventory()
-				local beforeCount = beforeCounts and (beforeCounts[short] or 0) or 0
-				local orig = t:GetAttribute("OriginalName") or (short .. "-" .. short)
-				t:SetAttribute("AL_StorePendingAt", tick())
-				local ok, result = pcall(function()
-					return CommF:InvokeServer("StoreFruit", orig, t)
-				end)
-				if ok and result ~= false and result ~= nil then
-					-- รอให้ Inventory อัปเดต แล้วตรวจว่าจำนวนผลในคลังเพิ่มขึ้นจริง
-					task.wait(1.2)
-					local afterCounts = readFruitInventory()
-					if afterCounts and (afterCounts[short] or 0) > beforeCount then
-						t:SetAttribute("AL_Stored", true)
-						Instance.new("BoolValue", t).Name = "Ignored"
+------------------------------------------------------------------ ทิ้งผล
+function Drop.isTarget(base)
+	for _, w in ipairs(CFG.GACHA_TARGET_FRUITS) do
+		if w == base then return true end
+	end
+	return false
+end
+
+-- ควรทิ้งผลนี้ไหม: ซ้ำ/เต็มเพดานคลัง -> ทิ้ง; ผลเป้าหมายไม่ถูกทิ้งเพราะเก็บไม่เข้า; non_target ทิ้งทุกผลที่ไม่ใช่เป้าหมาย
+function Drop.wants(t, base, capped)
+	local mode = CFG.FRUIT_DROP_MODE
+	if mode ~= "duplicate" and mode ~= "non_target" then return false end
+	if capped then return true end
+	if Drop.isTarget(base) then return false end
+	if mode == "non_target" then return true end
+	return (Drop.fails[t] or 0) >= 3
+end
+
+local function stillOwned(t)
+	return t.Parent ~= nil and (t:IsDescendantOf(lp.Backpack) or (lp.Character ~= nil and t:IsDescendantOf(lp.Character)))
+end
+
+local function dropArgs(template, t)
+	local args = {}
+	for i, v in ipairs(template) do
+		if v == "$TOOL" then args[i] = t
+		elseif v == "$NAME" then args[i] = t.Name
+		elseif v == "$ORIG" then args[i] = t:GetAttribute("OriginalName") or t.Name
+		else args[i] = v end
+	end
+	return args, #template
+end
+
+-- สำรอง: ถ้าเกมมีปุ่ม "Drop" บนจอตอนถือผล ให้กดปุ่มนั้น
+local function pressDropButton()
+	local pg = lp:FindFirstChild("PlayerGui")
+	if not pg then return false end
+	for _, d in ipairs(pg:GetDescendants()) do
+		if d:IsA("TextButton") and shown(d) and d.Text:lower():gsub("%s", "") == "drop" then
+			fireButton(d)
+			return true
+		end
+	end
+	return false
+end
+
+-- สำเร็จเมื่อผลหายจากกระเป๋า/ตัวละครจริงเท่านั้น (ไม่เชื่อค่าที่รีโมทตอบ)
+function Drop.run(t)
+	if tick() - Drop.lastAt < 4 then return false end
+	Drop.lastAt = tick()
+	local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+	if not hum then return false end
+	if t.Parent ~= lp.Character then
+		hum:EquipTool(t)
+		task.wait(0.4)
+	end
+	local order = {}
+	if Drop.works then order[1] = Drop.works end
+	for i = 1, #CFG.DROP_CALLS do
+		if i ~= Drop.works then order[#order + 1] = i end
+	end
+	for _, i in ipairs(order) do
+		local args, n = dropArgs(CFG.DROP_CALLS[i], t)
+		pcall(function() return CommF:InvokeServer(table.unpack(args, 1, n)) end)
+		task.wait(1.2)
+		if not stillOwned(t) then
+			Drop.works = i
+			return true
+		end
+	end
+	if CFG.DROP_TRY_BUTTON and pressDropButton() then
+		task.wait(1.2)
+		if not stillOwned(t) then return true end
+	end
+	return false
+end
+
+------------------------------------------------------------------ เก็บเข้าคลัง / ทิ้ง + วนสุ่ม (ล็อกไว้ใน do-block กันตัวแปรชั้นนอกเกิน 200)
+do
+	local function storeFruits()
+		if not CFG.AUTO_STORE or tick() < holdFruit then return false end
+		local storedAny = false
+		for _, t in ipairs(fruitTools()) do
+			if not t:GetAttribute("AL_Stored") then
+				local base = fruitBaseName(t.Name)
+				local counts = readFruitInventory()
+				local have = counts and (counts[base] or 0) or 0
+				local capped = counts ~= nil and have >= fruitCap()
+				if Drop.wants(t, base, capped) then
+					if Drop.run(t) then
+						Drop.say("ทิ้งผล " .. base .. " แล้ว")
 						storedAny = true
 					else
-						-- ไม่พบในคลัง: ปลดล็อกให้ลองเก็บใหม่หลัง cooldown
-						t:SetAttribute("AL_StorePendingAt", tick() - 7)
+						Drop.say(("ทิ้งผล %s ไม่สำเร็จ | แก้ CFG.DROP_CALLS ให้ตรงคำสั่งทิ้งของเกม"):format(base))
 					end
+				elseif capped then
+					t:SetAttribute("AL_Duplicate", true)
+					Drop.say(("%s ซ้ำ/เต็มเพดานคลัง (%d) | ตั้ง FRUIT_DROP_MODE เพื่อให้ทิ้งเอง"):format(base, math.floor(fruitCap())))
 				else
-					t:SetAttribute("AL_StorePendingAt", tick() - 7)
+					t:SetAttribute("AL_Duplicate", nil)
+					local pendingAt = tonumber(t:GetAttribute("AL_StorePendingAt")) or 0
+					if tick() - pendingAt >= 8 then
+						local orig = t:GetAttribute("OriginalName") or (base .. "-" .. base)
+						t:SetAttribute("AL_StorePendingAt", tick())
+						local ok, result = pcall(function()
+							return CommF:InvokeServer("StoreFruit", orig, t)
+						end)
+						local stored = false
+						if ok and result ~= false and result ~= nil then
+							-- รอให้ Inventory อัปเดต แล้วตรวจว่าจำนวนผลในคลังเพิ่มขึ้นจริง
+							task.wait(1.2)
+							local after = readFruitInventory(true)
+							stored = after ~= nil and (after[base] or 0) > have
+						end
+						if stored then
+							t:SetAttribute("AL_Stored", true)
+							Instance.new("BoolValue", t).Name = "Ignored"
+							storedAny = true
+						else
+							Drop.fails[t] = (Drop.fails[t] or 0) + 1
+							t:SetAttribute("AL_StorePendingAt", tick() - 3) -- ลองใหม่ใน ~5 วินาที
+						end
+					end
 				end
 			end
-			end -- not duplicate in inventory
 		end
+		return storedAny
 	end
-	return storedAny
-end
 
-local function buyFruit()
-	local ok, res = pcall(function()
-		return RS.Modules.Net["RF/GachaNetworkRF"]:InvokeServer({ Context = "Purchase", BoxName = CFG.GACHA_BOX })
-	end)
-	return ok and res ~= nil and res ~= false
-end
-
-local lastGacha, gachaFails = 0, 0
-local pendingGachaAt, pendingInventoryTotal = nil, nil
-local gachaComplete = false
-local gachaStatus = "สุ่มผล: รอตรวจคลัง"
-local function gachaStep()
-	if not CFG.AUTO_GACHA then
-		gachaStatus = "สุ่มผล: ปิดอยู่"
-		return
-	end
-	local found, missing, complete, total = targetFruitProgress()
-	if found == nil then
-		gachaStatus = "สุ่มผล: อ่านคลังไม่สำเร็จ กำลังลองใหม่"
-		return
-	end
-	if complete then
-		gachaComplete = true
-		gachaStatus = "สุ่มผล: ครบ 5/5 แล้ว | หยุดสุ่ม"
-		return
-	end
-	gachaComplete = false
-	gachaStatus = ("สุ่มผล: %d/5 | ขาด: %s"):format(found, table.concat(missing, ", "))
-
-	-- ปิดหน้าต่างสปินเมื่อสุ่มเสร็จ
-	local sw = lp.PlayerGui:FindFirstChild("SpinnerWindow")
-	if sw and sw.Enabled then
-		pcall(function()
-			if sw.AboveSpinner.Navigation.CloseButton.Visible and Spinner then Spinner:Close() end
+	local function buyFruit()
+		local ok, res = pcall(function()
+			return RS.Modules.Net["RF/GachaNetworkRF"]:InvokeServer({ Context = "Purchase", BoxName = CFG.GACHA_BOX })
 		end)
-		return
+		return ok and res ~= nil and res ~= false
 	end
 
-	-- หลังซื้อแล้วต้องรอผลเข้ากระเป๋าหรือ Inventory เปลี่ยนก่อน ห้ามยิงซื้อซ้ำถี่ ๆ
-	if pendingGachaAt then
-		local tools = fruitTools()
-		if #tools > 0 or total > (pendingInventoryTotal or total) then
-			pendingGachaAt, pendingInventoryTotal = nil, nil
-			lastGacha = tick()
+	local lastGacha, gachaFails = 0, 0
+	local pendingGachaAt, pendingInventoryTotal = nil, nil
+	local function gachaStep()
+		if not CFG.AUTO_GACHA then
+			gachaStatus = "สุ่มผล: ปิดอยู่"
 			return
-		elseif tick() - pendingGachaAt < CFG.GACHA_RETRY_TIMEOUT then
-			return
-		else
-			warn("[AutoLevel Gacha] No fruit detected after purchase; retrying after timeout")
-			pendingGachaAt, pendingInventoryTotal = nil, nil
 		end
-	end
+		local found, missing, complete, total = targetFruitProgress()
+		if found == nil then
+			gachaStatus = "สุ่มผล: อ่านคลังไม่สำเร็จ กำลังลองใหม่"
+			return
+		end
+		if complete then
+			gachaStatus = ("สุ่มผล: ครบ %d/%d แล้ว | หยุดสุ่ม"):format(found, #CFG.GACHA_TARGET_FRUITS)
+			return
+		end
+		gachaStatus = ("สุ่มผล: %d/%d | ขาด: %s"):format(found, #CFG.GACHA_TARGET_FRUITS, table.concat(missing, ", "))
 
-	-- ถ้าผลที่ถืออยู่ซ้ำกับผลในคลัง ให้หยุดรอการจัดการ ไม่สุ่มทับ/ไม่ทำลายผลโดยเดา API
-	local heldFruits = fruitTools()
-	if #heldFruits > 0 then
-		local counts = readFruitInventory()
-		for _, held in ipairs(heldFruits) do
-			local short = fruitBaseName(held.Name)
-			if counts and (counts[short] or 0) >= fruitCap() then
-				held:SetAttribute("AL_Duplicate", true)
-				gachaStatus = "สุ่มผล: " .. short .. " เต็มเพดานคลัง | ต้องจัดการผลนี้เองก่อน"
+		-- ปิดหน้าต่างสปินเมื่อสุ่มเสร็จ
+		local sw = lp.PlayerGui:FindFirstChild("SpinnerWindow")
+		if sw and sw.Enabled then
+			pcall(function()
+				if sw.AboveSpinner.Navigation.CloseButton.Visible and Spinner then Spinner:Close() end
+			end)
+			return
+		end
+
+		-- หลังซื้อแล้วต้องรอผลเข้ากระเป๋าหรือ Inventory เปลี่ยนก่อน ห้ามยิงซื้อซ้ำถี่ ๆ
+		if pendingGachaAt then
+			if #fruitTools() > 0 or total > (pendingInventoryTotal or total) then
+				pendingGachaAt, pendingInventoryTotal = nil, nil
+				lastGacha = tick()
 				return
+			elseif tick() - pendingGachaAt < CFG.GACHA_RETRY_TIMEOUT then
+				return
+			else
+				warn("[AutoLevel Gacha] No fruit detected after purchase; retrying after timeout")
+				pendingGachaAt, pendingInventoryTotal = nil, nil
 			end
 		end
-		gachaStatus = "สุ่มผล: มีผลอยู่ในกระเป๋า กำลังรอเก็บเข้าคลัง"
-		return
+
+		-- ยังมีผลค้างในมือ/กระเป๋า = รอระบบเก็บหรือทิ้งจัดการก่อน (ไม่สุ่มทับ)
+		if #fruitTools() > 0 then
+			gachaStatus = "สุ่มผล: มีผลอยู่ในกระเป๋า กำลังรอเก็บ/ทิ้ง"
+			return
+		end
+		if lp.Data.Level.Value < CFG.GACHA_MIN_LEVEL then
+			gachaStatus = ("สุ่มผล: รอ Level %d"):format(CFG.GACHA_MIN_LEVEL)
+			return
+		end
+		if beli() < CFG.GACHA_PRICE then
+			gachaStatus = ("สุ่มผล: เงินไม่พอ (%s/%s)"):format(tostring(beli()), tostring(CFG.GACHA_PRICE))
+			return
+		end
+		if tick() - lastGacha < (gachaFails > 0 and 30 or 5) then return end
+		lastGacha = tick()
+		if buyFruit() then
+			gachaFails = 0
+			gachaStatus = "สุ่มผล: ซื้อแล้ว กำลังรอผลและเก็บเข้าคลัง"
+			pendingGachaAt = tick()
+			pendingInventoryTotal = total
+		else
+			gachaFails = math.min(gachaFails + 1, 5)
+			gachaStatus = "สุ่มผล: คำสั่งไม่สำเร็จ กำลังรอลองใหม่"
+		end
 	end
-	if lp.Data.Level.Value < CFG.GACHA_MIN_LEVEL then
-		gachaStatus = ("สุ่มผล: รอ Level %d"):format(CFG.GACHA_MIN_LEVEL)
-		return
-	end
-	if beli() < CFG.GACHA_PRICE then
-		gachaStatus = ("สุ่มผล: เงินไม่พอ (%s/%s)"):format(tostring(beli()), tostring(CFG.GACHA_PRICE))
-		return
-	end
-	if tick() - lastGacha < (gachaFails > 0 and 30 or 5) then return end
-	lastGacha = tick()
-	local ok = buyFruit()
-	if ok then
-		gachaFails = 0
-		gachaStatus = "สุ่มผล: ซื้อแล้ว กำลังรอผลและเก็บเข้าคลัง"
-		pendingGachaAt = tick()
-		pendingInventoryTotal = total
-	else
-		gachaFails = math.min(gachaFails + 1, 5)
-		gachaStatus = "สุ่มผล: คำสั่งไม่สำเร็จ กำลังรอลองใหม่"
-	end
+
+	task.spawn(function()
+		while task.wait(1) do
+			pcall(function()
+				if lp:FindFirstChild("Data") then
+					raceV3Monitor()
+					if CFG.AUTO_STORE then storeFruits() end
+					gachaStep()
+				end
+			end)
+		end
+	end)
 end
 
-task.spawn(function()
-	while task.wait(1) do
-		pcall(function()
-			if lp:FindFirstChild("Data") then
-				raceV3Monitor()
-				if CFG.AUTO_STORE then storeFruits() end
-				gachaStep()
-			end
-		end)
-	end
-end)
 
 
 ------------------------------------------------------------------ ระบบทำเผ่า V1 -> V2 -> V3 (ทำงานเฉพาะ Sea 2)
 -- รีโมทและเงื่อนไขอ้างอิงจากสคริปต์ตัวอย่าง: Alchemist = V1->V2, Wenlocktoad = V2->V3
 -- ค่าตอบกลับ: 0 = เริ่มได้, 1 = กำลังทำ, 2 = ส่งมอบได้, -1 = Beli ไม่พอ, -2 = ผ่านขั้นนั้นแล้ว
 local ALCHEMIST_TURNIN = Vector3.new(-2777.6001, 72.9661407, -3571.42285)
-local V3_SUPPORTED = { Human = true, Mink = true, Cyborg = true }
+-- เผ่าที่เป้าหมายกลางของ V3 ยังไม่มีระบบในสคริปต์: รับเควสต์/ส่งมอบให้ แต่ขั้นกลางต้องทำเอง
+local V3_MANUAL = {
+	Fishman = "ต้องขับเรือล่า Sea Beast (ยังไม่มีระบบเรือ/หา Sea Beast)",
+	Skypiea = "ต้องล่าผู้เล่น (ยังไม่มีระบบล่าผู้เล่น)",
+	Ghoul = "ต้องล่าผู้เล่น (ยังไม่มีระบบล่าผู้เล่น)",
+}
 local lastRaceCall = 0
 
 local function raceCall(...)
@@ -1334,10 +1777,6 @@ local function cyborgV3()
 end
 
 local function raceToV3(race, lv, w)
-	if not V3_SUPPORTED[race] then
-		raceStatus = ("Race V3: เผ่า %s ยังไม่รองรับ (ทำเองในเกม)"):format(race)
-		return false
-	end
 	if w == 0 then
 		raceStatus = "Race V3: รับเควสต์ Wenlocktoad"
 		raceCall("Wenlocktoad", "2")
@@ -1353,6 +1792,11 @@ local function raceToV3(race, lv, w)
 	if race == "Human" then return humanV3() end
 	if race == "Mink" then return minkV3() end
 	if race == "Cyborg" then return cyborgV3() end
+	if V3_MANUAL[race] then
+		raceStatus = ("Race V3 %s: %s | ทำเองในเกม"):format(race, V3_MANUAL[race])
+		return false
+	end
+	raceStatus = ("Race V3: เผ่า %s ยังไม่รองรับ"):format(race)
 	return false
 end
 
@@ -1470,7 +1914,7 @@ local panel = Instance.new("Frame")
 panel.Name = "StatusPanel"
 panel.AnchorPoint = Vector2.new(0.5, 0)
 panel.Position = UDim2.new(0.5, 0, 0.13, 0)
-panel.Size = UDim2.new(0.92, 0, 0, 190)
+panel.Size = UDim2.new(0.92, 0, 0, 272)
 panel.BackgroundColor3 = Color3.fromRGB(12, 18, 30)
 panel.BackgroundTransparency = 0.18
 panel.BorderSizePixel = 0
@@ -1605,7 +2049,7 @@ local function refresh()
 	elapsedLabel.Text = formatElapsed(tick() - startedAt)
 	statusLabel.Text = "Status: " .. (ON and status or "หยุดฟาร์ม") .. "\nProgress: " .. progressionStatus .. "\nAuto Stats: " .. statStatus
 	raceLabel.Text = raceStatus
-	gachaLabel.Text = gachaStatus
+	gachaLabel.Text = gachaStatus .. ((Drop.note and tick() - Drop.noteAt < 20) and ("\n" .. Drop.note) or "")
 	toggle.Text = ON and "ON" or "OFF"
 	toggle.BackgroundColor3 = ON and Color3.fromRGB(40, 150, 70) or Color3.fromRGB(180, 45, 45)
 end
@@ -1627,6 +2071,68 @@ titleButton.Parent = panel
 titleButton.MouseButton1Click:Connect(function()
 	setMinimized(true)
 end)
+
+-- แถบเลือกอาวุธล่างสุดของ HUD: อันที่เลือกเรืองเหลือง ที่เหลือเทา (เลือกได้ทีละอัน)
+do
+	local YELLOW, GREY = Color3.fromRGB(255, 214, 10), Color3.fromRGB(70, 72, 80)
+	local bar = Instance.new("Frame")
+	bar.Name = "WeaponBar"
+	bar.BackgroundTransparency = 1
+	bar.Position = UDim2.new(0, 8, 0, 228)
+	bar.Size = UDim2.new(1, -16, 0, 36)
+	bar.Parent = panel
+
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.Padding = UDim.new(0, 8)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = bar
+
+	local names = { "1 หมัด", "2 ดาบ", "3 ผลปีศาจ" }
+	local buttons = {}
+
+	local function paint()
+		for i, b in ipairs(buttons) do
+			local on = (i == WPN.slot)
+			local stroke = b:FindFirstChildOfClass("UIStroke")
+			TS:Create(b, TweenInfo.new(0.15), {
+				BackgroundColor3 = on and YELLOW or GREY,
+				TextColor3 = on and Color3.fromRGB(25, 20, 0) or Color3.fromRGB(170, 172, 180),
+			}):Play()
+			TS:Create(stroke, TweenInfo.new(0.15), {
+				Color = on and Color3.fromRGB(255, 240, 120) or Color3.fromRGB(95, 98, 108),
+				Thickness = on and 3 or 1,
+				Transparency = on and 0 or 0.4,
+			}):Play()
+		end
+	end
+
+	for i = 1, 3 do
+		local b = Instance.new("TextButton")
+		b.Name = "Weapon" .. i
+		b.LayoutOrder = i
+		b.Size = UDim2.new(1 / 3, -6, 1, 0)
+		b.AutoButtonColor = false
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 13
+		b.Text = names[i]
+		b.BackgroundColor3 = GREY
+		b.Parent = bar
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, 8)
+		c.Parent = b
+		local s = Instance.new("UIStroke")
+		s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		s.Parent = b
+		b.MouseButton1Click:Connect(function()
+			WPN.slot = i
+			runtimeEnv.__AL_WEAPON_SLOT = i
+			paint()
+		end)
+		buttons[i] = b
+	end
+	paint()
+end
 
 task.spawn(function()
 	while gui.Parent do
