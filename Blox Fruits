@@ -6,9 +6,10 @@
 
   v10: แก้ระบบสุ่มผล: ตัวแปรสถานะประกาศหลังฟังก์ชันที่เขียนค่า (ข้อความไปลง global), ผลที่กินแล้วถูกนับเป็นผลเก็บได้,
 	   อ่านคลังซ้ำถี่เกินไป, ผลซ้ำค้างจนสุ่มต่อไม่ได้
-	   เพิ่มระบบทิ้งผล (CFG.FRUIT_DROP_MODE / CFG.DROP_CALLS) *คำสั่งทิ้งยังไม่ยืนยันกับเกม* สคริปต์ลองแล้วตรวจว่าผลหายจริงก่อนจำ
+	   เพิ่มระบบทิ้งผล (CFG.FRUIT_DROP_MODE) ทิ้งโดยรีเซ็ตตัวละคร (v10c)
 	   เพิ่มแถบเลือกอาวุธล่างสุดของ HUD: 1 หมัด / 2 ดาบ / 3 ผลปีศาจ (อันที่เลือกเรืองเหลือง ที่เหลือเทา)
 	   ระบบทำอาวุธเหลือเฉพาะ หมัด 6 + ดาบ 4 ตามลิสต์ (WPN.goals); เควสต์เผ่า V3 รับ/ส่งมอบได้ทุกเผ่า (ยกเว้น Draco)
+       (v10c) ทิ้งผลด้วยการรีเซ็ตตัวละคร แทนคำสั่งทิ้ง; แก้บั๊กซื้อหมัดซ้ำตอนเลือกดาบ/ผล
        (v10b) ซื้อหมัดจาก NPC ตามชื่อ/รีโมทในสคริปต์เก่าของผู้ใช้ (บินไปหา NPC ห่าง < 8 studs ก่อนยิงรีโมท)
        (v10c) เพิ่มขั้นตอนได้ดาบ Yama (Elite Hunter 30 + Sealed Katana) และ Tushita (Holy Torch + Longma) พอร์ตจากสคริปต์เก่า
   v9: ระบบทำเผ่า V1->V2 (ทุกเผ่ายกเว้น Draco) และ V2->V3 เฉพาะ Human / Mink / Cyborg
@@ -45,10 +46,8 @@ local CFG = {
 
 	-- ระบบทิ้งผล
 	FRUIT_DROP_MODE = "duplicate", -- "off" | "duplicate" (ทิ้งผลซ้ำที่เก็บเข้าคลังไม่ได้) | "non_target" (ทิ้งทุกผลที่ไม่อยู่ใน GACHA_TARGET_FRUITS)
-	-- คำสั่งทิ้งผล: *ยังไม่ยืนยันกับเกม* สคริปต์ลองทีละรายการ แล้วตรวจว่าผลหายจากตัวจริงจึงจำอันที่ใช้ได้
-	-- "$TOOL" = ตัว Tool ผล, "$NAME" = ชื่อ Tool, "$ORIG" = OriginalName (ถ้ามี)
-	DROP_CALLS = { { "DropFruit" }, { "DropFruit", "$TOOL" } },
-	DROP_TRY_BUTTON = true, -- สำรอง: กดปุ่มข้อความ "Drop" บนจอถ้ามี
+	-- ทิ้งผลโดยรีเซ็ตตัวละคร (ผลที่ถืออยู่หายตอนตาย) ตัวละครจะกลับไปจุดเกิด
+	DROP_RESET_COOLDOWN = 20, -- วินาที: ห่างกันอย่างน้อยเท่านี้ระหว่างการรีเซ็ตแต่ละครั้ง
 	AUTO_RACE_V3 = true,       -- ทำเควสต์เผ่า V1->V3 อัตโนมัติ (Sea 2; ดูรายชื่อเผ่าที่รองรับในหัวไฟล์)
 	GACHA_TARGET_FRUITS = { "Dragon", "Kitsune", "Dough", "Gas", "Control" }, -- เป้าหมาย 5 ผล
 	GACHA_RETRY_TIMEOUT = 60,  -- รอผลสุ่ม/การเก็บเข้าคลังก่อนลองใหม่
@@ -930,6 +929,28 @@ WPN.goals = {
 	{ name = "Cursed Dual Katana" },
 }
 WPN.lastBuy, WPN.note = {}, {}
+WPN.missingSince = {}
+
+-- "ไม่เจอ Tool ในกระเป๋า" ไม่เท่ากับ "ไม่มีหมัด": ตอนถือดาบ/ผล หรือเพิ่งเกิดใหม่ กระเป๋าอาจยังไม่มี Tool หมัด
+-- จึงถือว่าไม่มีก็ต่อเมื่อหายไปต่อเนื่อง 15 วินาที ตัวละครมีชีวิต กระเป๋าไม่ว่าง และคลังก็ไม่มีชื่อนี้
+function WPN.confirmedMissing(name)
+	local hasTools = #lp.Backpack:GetChildren() > 0 or (lp.Character ~= nil and lp.Character:FindFirstChildOfClass("Tool") ~= nil)
+	if WPN.ownedAny(name) or not alive() or not hasTools then
+		WPN.missingSince[name] = nil
+		return false
+	end
+	local inv = getInv()
+	if inv then
+		for _, it in pairs(inv) do
+			if type(it) == "table" and it.Name == name then
+				WPN.missingSince[name] = nil
+				return false
+			end
+		end
+	end
+	WPN.missingSince[name] = WPN.missingSince[name] or tick()
+	return tick() - WPN.missingSince[name] >= 15
+end
 WPN.RETRY = 90 -- วินาที: ซื้อไม่สำเร็จแล้วรอก่อนบินไปลองใหม่ (กันบินไปหา NPC ถี่ตอนเงินไม่พอ)
 
 -- หา NPC แบบเดียวกับสคริปต์เก่า: workspace.NPCs / ReplicatedStorage.NPCs ที่โหลดแล้ว สำรองด้วย NPCManager
@@ -996,6 +1017,13 @@ function WPN.eval(goal, lv)
 	for _, req in ipairs(goal.need) do
 		local tool = WPN.ownedAny(req[1])
 		if not tool then
+			-- โหมดดาบ/ผล: Tool หมัดอาจไม่อยู่ในกระเป๋า ห้ามซื้อ/ฝึกหมัดจนกว่าจะกลับมาโหมดหมัด
+			if WPN.slot ~= 1 then
+				return "blocked", ("%s: ข้ามไปก่อน (ไม่ได้ถือหมัด เลือก 1 หมัดให้ระบบทำต่อ)"):format(goal.name)
+			end
+			if not WPN.confirmedMissing(req[1]) then
+				return "blocked", ("%s: กำลังตรวจว่ามี %s หรือไม่"):format(goal.name, req[1])
+			end
 			local base = WPN.bases[req[1]]
 			if not base then
 				return "blocked", ("%s: ต้องมี %s ก่อน"):format(goal.name, req[1])
@@ -1008,6 +1036,9 @@ function WPN.eval(goal, lv)
 		end
 		local m = WPN.mastery(req[1]) or 0
 		if m < req[2] then
+			if WPN.slot ~= 1 then
+				return "blocked", ("%s: ต้องฝึก %s %d/%d (เลือก 1 หมัดให้ระบบฝึกให้)"):format(goal.name, req[1], math.floor(m), req[2])
+			end
 			if CFG.AUTO_TRAIN_MASTERY then preferredWeapon = tool.Name end
 			return "train", ("%s: ฝึก %s %d/%d (ฟาร์มควบคู่)"):format(goal.name, req[1], math.floor(m), req[2])
 		end
@@ -1311,7 +1342,7 @@ pcall(function() Spinner = require(RS.Controllers.UI.Spinner) end)
 local gachaStatus = "สุ่มผล: รอตรวจคลัง"
 
 -- สถานะ/ตัวช่วยของระบบทิ้งผล (note ถูกต่อท้ายบรรทัดสุ่มผลบน HUD)
-local Drop = { note = nil, noteAt = 0, works = nil, lastAt = 0, fails = setmetatable({}, { __mode = "k" }) }
+local Drop = { note = nil, noteAt = 0, lastAt = 0, fails = setmetatable({}, { __mode = "k" }) }
 function Drop.say(text)
 	Drop.note, Drop.noteAt = text, tick()
 end
@@ -1386,59 +1417,24 @@ local function stillOwned(t)
 	return t.Parent ~= nil and (t:IsDescendantOf(lp.Backpack) or (lp.Character ~= nil and t:IsDescendantOf(lp.Character)))
 end
 
-local function dropArgs(template, t)
-	local args = {}
-	for i, v in ipairs(template) do
-		if v == "$TOOL" then args[i] = t
-		elseif v == "$NAME" then args[i] = t.Name
-		elseif v == "$ORIG" then args[i] = t:GetAttribute("OriginalName") or t.Name
-		else args[i] = v end
-	end
-	return args, #template
-end
-
--- สำรอง: ถ้าเกมมีปุ่ม "Drop" บนจอตอนถือผล ให้กดปุ่มนั้น
-local function pressDropButton()
-	local pg = lp:FindFirstChild("PlayerGui")
-	if not pg then return false end
-	for _, d in ipairs(pg:GetDescendants()) do
-		if d:IsA("TextButton") and shown(d) and d.Text:lower():gsub("%s", "") == "drop" then
-			fireButton(d)
-			return true
-		end
-	end
-	return false
-end
-
--- สำเร็จเมื่อผลหายจากกระเป๋า/ตัวละครจริงเท่านั้น (ไม่เชื่อค่าที่รีโมทตอบ)
-function Drop.run(t)
-	if tick() - Drop.lastAt < 4 then return false end
+-- ทิ้งผลด้วยการรีเซ็ตตัวละคร (ผลที่ถือ/อยู่ในกระเป๋าหายตอนตาย) แล้วรอเกิดใหม่ + ตรวจว่าผลหายจริง
+-- ผลทุกลูกที่อยู่ในตัวหายพร้อมกัน จึงเรียกเฉพาะตอนที่ไม่มีผลที่ต้องเก็บไว้ค้างอยู่
+function Drop.reset(fruits)
+	if tick() - Drop.lastAt < CFG.DROP_RESET_COOLDOWN then return false end
+	local oldChar = lp.Character
+	local hum = oldChar and oldChar:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return false end
 	Drop.lastAt = tick()
-	local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
-	if not hum then return false end
-	if t.Parent ~= lp.Character then
-		hum:EquipTool(t)
-		task.wait(0.4)
+	hum.Health = 0
+	local t0 = tick()
+	repeat
+		task.wait(0.5)
+	until (lp.Character ~= nil and lp.Character ~= oldChar and hrp() ~= nil) or tick() - t0 > 20
+	task.wait(1.5) -- ให้เกมใส่ของกลับเข้ากระเป๋าก่อนตรวจ
+	for _, f in ipairs(fruits) do
+		if stillOwned(f) then return false end
 	end
-	local order = {}
-	if Drop.works then order[1] = Drop.works end
-	for i = 1, #CFG.DROP_CALLS do
-		if i ~= Drop.works then order[#order + 1] = i end
-	end
-	for _, i in ipairs(order) do
-		local args, n = dropArgs(CFG.DROP_CALLS[i], t)
-		pcall(function() return CommF:InvokeServer(table.unpack(args, 1, n)) end)
-		task.wait(1.2)
-		if not stillOwned(t) then
-			Drop.works = i
-			return true
-		end
-	end
-	if CFG.DROP_TRY_BUTTON and pressDropButton() then
-		task.wait(1.2)
-		if not stillOwned(t) then return true end
-	end
-	return false
+	return true
 end
 
 ------------------------------------------------------------------ เก็บเข้าคลัง / ทิ้ง + วนสุ่ม (ล็อกไว้ใน do-block กันตัวแปรชั้นนอกเกิน 200)
@@ -1446,6 +1442,7 @@ do
 	local function storeFruits()
 		if not CFG.AUTO_STORE or tick() < holdFruit then return false end
 		local storedAny = false
+		local toDrop = {}
 		for _, t in ipairs(fruitTools()) do
 			if not t:GetAttribute("AL_Stored") then
 				local base = fruitBaseName(t.Name)
@@ -1453,12 +1450,7 @@ do
 				local have = counts and (counts[base] or 0) or 0
 				local capped = counts ~= nil and have >= fruitCap()
 				if Drop.wants(t, base, capped) then
-					if Drop.run(t) then
-						Drop.say("ทิ้งผล " .. base .. " แล้ว")
-						storedAny = true
-					else
-						Drop.say(("ทิ้งผล %s ไม่สำเร็จ | แก้ CFG.DROP_CALLS ให้ตรงคำสั่งทิ้งของเกม"):format(base))
-					end
+					toDrop[#toDrop + 1] = { t, base }
 				elseif capped then
 					t:SetAttribute("AL_Duplicate", true)
 					Drop.say(("%s ซ้ำ/เต็มเพดานคลัง (%d) | ตั้ง FRUIT_DROP_MODE เพื่อให้ทิ้งเอง"):format(base, math.floor(fruitCap())))
@@ -1488,6 +1480,33 @@ do
 						end
 					end
 				end
+			end
+		end
+		if #toDrop > 0 then
+			-- รีเซ็ตตัวละครทำให้ผลที่ถืออยู่หายหมด: ต้องไม่มีผลอื่นค้างรอเก็บ
+			local keepers, names = 0, {}
+			for _, t in ipairs(fruitTools()) do
+				local isDrop = false
+				for _, d in ipairs(toDrop) do
+					if d[1] == t then isDrop = true break end
+				end
+				if isDrop then
+					names[#names + 1] = fruitBaseName(t.Name)
+				elseif not t:GetAttribute("AL_Stored") then
+					keepers = keepers + 1
+				end
+			end
+			local list = {}
+			for _, d in ipairs(toDrop) do list[#list + 1] = d[1] end
+			if keepers > 0 then
+				Drop.say("รอเก็บผลอื่นเข้าคลังก่อนรีเซ็ตตัวละครเพื่อทิ้งผล")
+			elseif tick() - Drop.lastAt < CFG.DROP_RESET_COOLDOWN then
+				Drop.say("รอคูลดาวน์รีเซ็ตตัวละครเพื่อทิ้งผล")
+			elseif Drop.reset(list) then
+				Drop.say("ทิ้งผลด้วยการรีเซ็ตตัวละครแล้ว: " .. table.concat(names, ", "))
+				storedAny = true
+			else
+				Drop.say("รีเซ็ตตัวละครแล้วผลยังไม่หาย (ตรวจกระเป๋าเอง)")
 			end
 		end
 		return storedAny
