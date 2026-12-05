@@ -5,6 +5,7 @@
     หาจุดเกิดมอน = workspace._WorldOrigin.EnemySpawns
 
   v11: เพิ่มปุ่ม "เงินม่วง" บน HUD: เปิดแล้วระบบอื่นหยุดทั้งหมด เหลือแต่ฟาร์ม Fragments ด้วยเจ้าทะเล/เรือ (Sea 3; ยังไม่เคยทดสอบในเกมจริง)
+  v11.1: เรือเดินทางตรงไป Zone 6 และลอยสูง 180 studs ทั้งระหว่างทางและตอนจอด; ขยับตำแหน่งแบบ 3 มิติ
   v10: แก้ระบบสุ่มผล: ตัวแปรสถานะประกาศหลังฟังก์ชันที่เขียนค่า (ข้อความไปลง global), ผลที่กินแล้วถูกนับเป็นผลเก็บได้,
 	   อ่านคลังซ้ำถี่เกินไป, ผลซ้ำค้างจนสุ่มต่อไม่ได้
 	   เพิ่มระบบทิ้งผล (CFG.FRUIT_DROP_MODE) ทิ้งโดยรีเซ็ตตัวละคร (v10c)
@@ -55,8 +56,9 @@ local CFG = {
 
 	-- ฟาร์มเงินม่วง (Fragments) ผ่านปุ่ม "เงินม่วง" บน HUD (Sea 3 เท่านั้น)
 	PURPLE_BOAT = "PirateBrigade",  -- ชื่อเรือที่ส่งให้รีโมท BuyBoat (ในสคริปต์ตัวอย่าง: PirateBrigade, PirateGrandBrigade, Beast Hunter, Guardian, Lantern, Seleigh)
-	PURPLE_ZONE = "Zone 1",         -- จุดจอดรอเป้าหมาย Zone 1..6
+	PURPLE_ZONE = "Zone 6",         -- จุดจอดรอเป้าหมาย Zone 1..6
 	PURPLE_SAIL_SPEED = 350,        -- studs/วินาที (ถูกดึงกลับจะลดเองแล้วค่อยเพิ่มกลับ)
+	PURPLE_BOAT_FLOAT_HEIGHT = 180, -- ความสูงเรือเหนือระดับน้ำ (studs); ลอยสูงระหว่างเดินทางและตอนจอด
 	PURPLE_BEAST_HEIGHT = 200,      -- ความสูงที่ลอยเหนือ Sea Beast
 	PURPLE_SKILL_HOLD = 0.25,       -- วินาทีที่กดค้างปุ่มสกิลแต่ละครั้ง
 	PURPLE_SKILL_KEYS = { Z = true, X = true, C = true, V = true, F = true }, -- สกิลที่อนุญาตให้ใช้กับเป้าหมาย
@@ -1944,13 +1946,14 @@ do
 			speedCap = math.min(speedCap * 1.01, CFG.PURPLE_SAIL_SPEED)
 		end
 
-		local flat = Vector3.new(goal.X - cur.X, 0, goal.Z - cur.Z)
+		-- เคลื่อนที่แบบ 3 มิติ: ขึ้นไปยังระดับลอยสูงพร้อมเดินทาง และค้างระดับเดิมเมื่อถึง Zone 6
+		local delta = goal - cur
 		local stepLen = speedCap * dt
 		local nextPos
-		if flat.Magnitude <= stepLen then
-			nextPos = Vector3.new(goal.X, cur.Y, goal.Z)
+		if delta.Magnitude <= stepLen then
+			nextPos = goal
 		else
-			nextPos = cur + flat.Unit * stepLen
+			nextPos = cur + delta.Unit * stepLen
 		end
 		local rot = seat.CFrame - seat.CFrame.Position
 		seat.CFrame = CFrame.new(nextPos) * rot
@@ -2186,10 +2189,11 @@ do
 			task.wait(0.5)
 		end
 
-		local goal = Vector3.new(zone.X, 0, zone.Z + roughOffset)
+		local goal = Vector3.new(zone.X, CFG.PURPLE_BOAT_FLOAT_HEIGHT, zone.Z + roughOffset)
 		PURPLE.goal = goal -- ถึงแล้วยังคงตั้งเป้าไว้ที่เดิมเพื่อให้เรือจอดนิ่ง
 		local flat = Vector3.new(seat.Position.X, 0, seat.Position.Z)
-		if (flat - goal).Magnitude > 200 then
+		local zoneFlat = Vector3.new(goal.X, 0, goal.Z)
+		if (flat - zoneFlat).Magnitude > 200 then
 			say("เงินม่วง: ล่องเรือไป " .. zoneName)
 		else
 			say("เงินม่วง: จอดรอเจ้าทะเล/เรือที่ " .. zoneName)
