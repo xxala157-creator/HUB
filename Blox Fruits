@@ -4,6 +4,7 @@
     ตีมอน         = RegisterAttack + RegisterHit (แบบไม่เล่นอนิเมชัน)
     หาจุดเกิดมอน = workspace._WorldOrigin.EnemySpawns
 
+  v11: เพิ่มปุ่ม "เงินม่วง" บน HUD: เปิดแล้วระบบอื่นหยุดทั้งหมด เหลือแต่ฟาร์ม Fragments ด้วยเจ้าทะเล/เรือ (Sea 3; ยังไม่เคยทดสอบในเกมจริง)
   v10: แก้ระบบสุ่มผล: ตัวแปรสถานะประกาศหลังฟังก์ชันที่เขียนค่า (ข้อความไปลง global), ผลที่กินแล้วถูกนับเป็นผลเก็บได้,
 	   อ่านคลังซ้ำถี่เกินไป, ผลซ้ำค้างจนสุ่มต่อไม่ได้
 	   เพิ่มระบบทิ้งผล (CFG.FRUIT_DROP_MODE) ทิ้งโดยรีเซ็ตตัวละคร (v10c)
@@ -51,6 +52,15 @@ local CFG = {
 	AUTO_RACE_V3 = true,       -- ทำเควสต์เผ่า V1->V3 อัตโนมัติ (Sea 2; ดูรายชื่อเผ่าที่รองรับในหัวไฟล์)
 	GACHA_TARGET_FRUITS = { "Dragon", "Kitsune", "Dough", "Gas", "Control" }, -- เป้าหมาย 5 ผล
 	GACHA_RETRY_TIMEOUT = 60,  -- รอผลสุ่ม/การเก็บเข้าคลังก่อนลองใหม่
+
+	-- ฟาร์มเงินม่วง (Fragments) ผ่านปุ่ม "เงินม่วง" บน HUD (Sea 3 เท่านั้น)
+	PURPLE_BOAT = "PirateBrigade",  -- ชื่อเรือที่ส่งให้รีโมท BuyBoat (ในสคริปต์ตัวอย่าง: PirateBrigade, PirateGrandBrigade, Beast Hunter, Guardian, Lantern, Seleigh)
+	PURPLE_ZONE = "Zone 1",         -- จุดจอดรอเป้าหมาย Zone 1..6
+	PURPLE_SAIL_SPEED = 350,        -- studs/วินาที (ถูกดึงกลับจะลดเองแล้วค่อยเพิ่มกลับ)
+	PURPLE_BEAST_HEIGHT = 200,      -- ความสูงที่ลอยเหนือ Sea Beast
+	PURPLE_SKILL_HOLD = 0.25,       -- วินาทีที่กดค้างปุ่มสกิลแต่ละครั้ง
+	PURPLE_SKILL_KEYS = { Z = true, X = true, C = true, V = true, F = true }, -- สกิลที่อนุญาตให้ใช้กับเป้าหมาย
+	PURPLE_TARGETS = { SeaBeast = true, Terrorshark = true, Ship = true, Shark = true, Piranha = true },
 }
 
 local Players = game:GetService("Players")
@@ -68,8 +78,10 @@ local statStatus = "รอแต้ม"
 local runtimeEnv = getgenv and getgenv() or _G
 local startedAt = runtimeEnv.__AL_STARTED_AT or tick()
 runtimeEnv.__AL_STARTED_AT = startedAt
--- โหมดเงินม่วง (Fragments): เปิดจากปุ่มบน HUD ตัวโมดูลอยู่ก่อนฟังก์ชัน step() ด้านล่าง
-local Frag = { on = runtimeEnv.__AL_FRAG == true, status = "เงินม่วง: เริ่มระบบ", base = nil, eliteAt = 0, bonesNext = 0, raidIdle = nil, raidSkipUntil = 0 }
+
+-- โหมดฟาร์มเงินม่วง (Fragments): on = true แล้วระบบอื่นทั้งหมดหยุด ดูโมดูลก่อน step()
+local PURPLE = { on = false, state = "ปิดอยู่", base = nil, aim = nil, goal = nil, boat = nil, seat = nil, hooked = false }
+runtimeEnv.__AL_PURPLE = PURPLE
 
 ------------------------------------------------------------------ อัปสเตตัสอัตโนมัติ
 -- ลำดับ: Melee/Defense ให้เต็มก่อน จากนั้น Sword/Demon Fruit
@@ -92,7 +104,7 @@ local function chooseBalancedStat(first, second)
 end
 
 local function autoAllocateStats()
-	if not CFG.AUTO_STATS then return end
+	if not CFG.AUTO_STATS or PURPLE.on then return end
 	local points = 0
 	pcall(function() points = lp.Data.Points.Value end)
 	if points <= 0 then return end
@@ -118,7 +130,7 @@ end
 
 task.spawn(function()
 	while task.wait(0.4) do
-		if not Frag.on then pcall(autoAllocateStats) end
+		pcall(autoAllocateStats)
 	end
 end)
 
@@ -1591,7 +1603,7 @@ do
 	task.spawn(function()
 		while task.wait(1) do
 			pcall(function()
-				if lp:FindFirstChild("Data") and not Frag.on then
+				if lp:FindFirstChild("Data") and not PURPLE.on then
 					raceV3Monitor()
 					if CFG.AUTO_STORE then storeFruits() end
 					gachaStep()
@@ -1851,208 +1863,351 @@ local function raceStep(lv)
 	return raceToV3(race, lv, w)
 end
 
------------------------------------------------------------------- โหมดฟาร์มเงินม่วง (Fragments)
--- เปิดจากปุ่ม "เงินม่วง" บน HUD: step() ทำเฉพาะงานในส่วนนี้ ส่วนอัปเลเวล/เควสต์/ปลดล็อคทะเล/เผ่า/อาวุธ/สเตตัส/สุ่มผล/ทิ้งผลหยุดหมด
--- ข้อจำกัด: โมดูลนี้ "ตีของที่มีอยู่แล้วในเซิร์ฟเวอร์" เท่านั้น ไม่เรียกบอส/ไม่เริ่มเรด/ไม่ขับเรือเอง
--- ค่าที่ยังไม่ได้ยืนยันกับเกมจริงอยู่ในตาราง Frag.cfg ที่เดียว
-Frag.cfg = {
-	ELITE_NAMES = { "Deandre", "Urban", "Diablo" },           -- Elite Pirates (Sea 3) ชื่อตามสคริปต์ ArMON/Banana
-	BOSSES = { "Darkbeard", "rip_indra True Form", "Cake Prince", "Dough King" }, -- ตีเมื่อบอสเกิดอยู่แล้วเท่านั้น
-	CASTLE_POS = Vector3.new(-5543, 313, -2964),               -- ปราสาทกลางทะเล (Pirate Raid) Sea 3
-	CASTLE_RADIUS = 1000,
-	RAID_RADIUS = 700,                                          -- รัศมีรอบเกาะเรดที่นับว่ามอนเป็นของเรด
-	SEA_RANGE = 2000,                                           -- ระยะมองหา Sea Beast / เรือโจรสลัด
-	BEAST_OFFSET = Vector3.new(0, 60, 0),                       -- ลอยเหนือ Sea Beast (ยังไม่ยืนยันระยะที่ตีโดน)
-	SHIP_OFFSET = Vector3.new(0, 25, 0),                        -- ลอยเหนือเครื่องเรือ (ยังไม่ยืนยันระยะที่ตีโดน)
-	ELITE_INTERVAL = 8,                                         -- วินาทีระหว่างการขอเควสต์ Elite Hunter
-	BONES_COST = 50,                                            -- กระดูกต่อ 1 ครั้งที่สุ่มกับ Death King (ตามที่เกมคิด ปรับถ้าไม่ตรง)
-	BONES_INTERVAL = 3,
-}
+------------------------------------------------------------------ ฟาร์มเงินม่วง (Fragments): ล่าเจ้าทะเล / เรือ (Sea 3 เท่านั้น)
+-- พิกัดร้านเรือ, โซน, รีโมท BuyBoat, ชื่อโมเดล (Boats / SeaBeasts / Enemies) พอร์ตจากสคริปต์ตัวอย่าง (ไฟล์ "1")
+-- ยังไม่เคยทดสอบในเกมจริง: ดูจำนวนเงินม่วงที่ได้จริงจากเลข +N บนปุ่ม "เงินม่วง" ของ HUD
+-- เมื่อ PURPLE.on = true: step() ข้ามระบบอื่นทั้งหมด (เลเวล/เควสต์/เผ่า/เป้าหมายอาวุธ/สุ่มผล/อัปสเตตัส)
+do
+	local DEALER = CFrame.new(-16204.0810546875, 9.0863618850708, 479.2259521484375) -- ร้านเรือ Tiki Outpost
+	local ZONES = {
+		["Zone 1"] = Vector3.new(-21767.4765625, 0, 5815.41259765625),
+		["Zone 2"] = Vector3.new(-26017.931640625, 0, 5657.8837890625),
+		["Zone 3"] = Vector3.new(-29545.703125, 0, 6377.98974609375),
+		["Zone 4"] = Vector3.new(-33609.7578125, 0, 7422.890625),
+		["Zone 5"] = Vector3.new(-38480.42578125, 0, 10350.943359375),
+		["Zone 6"] = Vector3.new(-32975.9921875, 0, 25963.7109375),
+	}
+	local ROUGH_JUMP = 7000 -- ถ้าเจอ Rough Sea ใกล้ ๆ ให้ย้ายจุดจอดไปอีกฝั่ง (ตามสคริปต์ตัวอย่าง)
+	local roughOffset, speedCap, lastPos, lastBuy = 0, CFG.PURPLE_SAIL_SPEED, nil, 0
 
-function Frag.fragments()
-	local ok, v = pcall(function() return lp.Data.Fragments.Value end)
-	return ok and tonumber(v) or 0
-end
+	local function say(text) PURPLE.state = text end
 
-function Frag.gained()
-	return Frag.fragments() - (Frag.base or Frag.fragments())
-end
+	local function distTo(pos)
+		local r = hrp()
+		return r and (pos - r.Position).Magnitude or math.huge
+	end
 
-function Frag.start()
-	Frag.base = Frag.fragments()
-	Frag.eliteAt, Frag.bonesNext, Frag.raidIdle, Frag.raidSkipUntil = 0, 0, nil, 0
-	task.spawn(function() remote("AbandonQuest") end) -- ทิ้งเควสต์เลเวลที่ค้างอยู่ ไม่งั้น Elite Hunter รับไม่ได้
-end
+	-- เรือของเรา: Boats.<Model> ที่ Owner = ชื่อผู้เล่น, มีค่า Humanoid > 0 และมี VehicleSeat
+	local function myBoat()
+		local folder = workspace:FindFirstChild("Boats")
+		if not folder then return nil end
+		for _, b in ipairs(folder:GetChildren()) do
+			if b:IsA("Model") then
+				local owner, hp, seat = b:FindFirstChild("Owner"), b:FindFirstChild("Humanoid"), b:FindFirstChild("VehicleSeat")
+				if owner and tostring(owner.Value) == lp.Name and hp and hp.Value > 0 and seat then
+					return b, seat
+				end
+			end
+		end
+		return nil
+	end
 
--- ตีเป้าหมายที่ไม่ใช่มอนปกติ (Sea Beast / เรือ) ด้วยรีโมทชุดเดียวกับ attack()
-function Frag.hit(model, part)
-	if not (RegAttack and RegHit) then return end
-	local c, r = lp.Character, hrp()
-	if not c or not r or (c:FindFirstChild("Stun") and c.Stun.Value ~= 0) then return end
-	part = part or model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-	if not part then return end
-	RegAttack:FireServer(0)
-	RegHit:FireServer(part, {})
-end
-
-local function fragNearestAlive(pred)
-	local r, best, bd = hrp(), nil, math.huge
-	if not r then return end
-	for _, m in ipairs(workspace.Enemies:GetChildren()) do
-		if isAlive(m) and pred(m) then
-			local d = (m.HumanoidRootPart.Position - r.Position).Magnitude
-			if d < bd then best, bd = m, d end
+	local function noclipBoat(boat)
+		for _, p in ipairs(boat:GetDescendants()) do
+			if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
 		end
 	end
-	return best
-end
 
-local function fragHuntMob(mob)
-	local mr = mob.HumanoidRootPart
-	equip()
-	flyTo(CFrame.lookAt(mr.Position + Vector3.new(0, CFG.HEIGHT, 0), mr.Position))
-	attack()
-end
-
--- บอสอีเวนต์/บอสลับ: Darkbeard, rip_indra, Cake Prince, Dough King (เฉพาะตอนเกิดอยู่แล้ว)
-function Frag.bossStep()
-	for _, n in ipairs(Frag.cfg.BOSSES) do
-		local b = findBoss(n)
-		if b then
-			Frag.status = "เงินม่วง: บอส " .. n
-			fightBoss(b)
-			return true
+	local function leaveSeat(hum)
+		if hum.SeatPart then
+			hum.Sit = false
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
+			task.wait(0.15)
 		end
 	end
-	return false
-end
 
--- Elite Pirates (Sea 3): ตีตัวที่เกิดอยู่ ถ้าไม่มีก็ขอเควสต์ Elite Hunter ให้เกิดตัวใหม่
-function Frag.eliteStep()
-	for _, n in ipairs(Frag.cfg.ELITE_NAMES) do
-		local b = findBoss(n)
-		if b then
-			Frag.status = "เงินม่วง: Elite " .. n
-			fightBoss(b)
-			return true
+	-- Rough Sea ที่ยังไม่ถูกทำเครื่องหมาย และฝนตกอยู่ (ตรรกะเดียวกับสคริปต์ตัวอย่าง)
+	local function roughSeaNear()
+		local wo = workspace:FindFirstChild("_WorldOrigin")
+		local loc, rain = wo and wo:FindFirstChild("Locations"), wo and wo:FindFirstChild("RainEmitterPart")
+		if not (loc and rain) or rain.Size == Vector3.new(0.001, 0.001, 0.001) then return nil end
+		for _, p in ipairs(loc:GetChildren()) do
+			if p.Name == "Rough Sea" and not p:FindFirstChild("Ignored") and distTo(p.Position) <= 3000 then
+				return p
+			end
 		end
+		return nil
 	end
-	if currentSea() == 3 and tick() - Frag.eliteAt >= Frag.cfg.ELITE_INTERVAL then
-		Frag.eliteAt = tick()
-		remote("EliteHunter")
-	end
-	return false
-end
 
--- แจมดันเจี้ยน (เรด) ของคนอื่น: หาเกาะ "Island N" ใน _WorldOrigin.Locations ทั้งเซิร์ฟเวอร์ แล้วบินไปตีมอนรอบเกาะ
-function Frag.raidStep()
-	if tick() < Frag.raidSkipUntil then return false end
-	local wo = workspace:FindFirstChild("_WorldOrigin")
-	local locs = wo and wo:FindFirstChild("Locations")
-	if not locs then return false end
-	local isl, bn = nil, -1
-	for _, l in ipairs(locs:GetChildren()) do
-		local n = tonumber(l.Name:match("^Island (%d+)$"))
-		if n and l:IsA("BasePart") and n > bn then isl, bn = l, n end
-	end
-	if not isl then Frag.raidIdle = nil return false end
-	local mob = fragNearestAlive(function(m)
-		return (m.HumanoidRootPart.Position - isl.Position).Magnitude < Frag.cfg.RAID_RADIUS
+	------------------------------------------------------------ ล่องเรือ (ขยับ VehicleSeat ทุกเฟรมไปทาง PURPLE.goal)
+	-- ต้องนั่งอยู่บนเก้าอี้เรือ ไม่งั้นเซิร์ฟเวอร์ไม่รับตำแหน่ง; ถูกดึงกลับ = ลดความเร็วอัตโนมัติ
+	RunService.Heartbeat:Connect(function(dt)
+		local seat, goal = PURPLE.seat, PURPLE.goal
+		if not (ON and PURPLE.on and goal and seat and seat.Parent) then lastPos = nil return end
+		local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.SeatPart ~= seat then lastPos = nil return end
+
+		local cur = seat.Position
+		if lastPos and (cur - lastPos).Magnitude > math.max(25, speedCap * dt * 4) then
+			speedCap = math.max(speedCap * 0.7, 60)
+		elseif speedCap < CFG.PURPLE_SAIL_SPEED then
+			speedCap = math.min(speedCap * 1.01, CFG.PURPLE_SAIL_SPEED)
+		end
+
+		local flat = Vector3.new(goal.X - cur.X, 0, goal.Z - cur.Z)
+		local stepLen = speedCap * dt
+		local nextPos
+		if flat.Magnitude <= stepLen then
+			nextPos = Vector3.new(goal.X, cur.Y, goal.Z)
+		else
+			nextPos = cur + flat.Unit * stepLen
+		end
+		local rot = seat.CFrame - seat.CFrame.Position
+		seat.CFrame = CFrame.new(nextPos) * rot
+		seat.AssemblyLinearVelocity = Vector3.zero
+		seat.AssemblyAngularVelocity = Vector3.zero
+		lastPos = nextPos
 	end)
-	Frag.status = "เงินม่วง: แจมเรด " .. isl.Name
-	if mob then
-		Frag.raidIdle = nil
-		fragHuntMob(mob)
-	else
-		-- ไม่มีมอนรอบเกาะนานเกิน 45 วินาที = เรดจบ/ไม่ใช่เรด ข้ามไป 90 วินาที
-		Frag.raidIdle = Frag.raidIdle or tick()
-		if tick() - Frag.raidIdle > 45 then
-			Frag.raidIdle, Frag.raidSkipUntil = nil, tick() + 90
-			return false
-		end
-		flyTo(isl.CFrame * CFrame.new(0, 30, 0))
+
+	------------------------------------------------------------ เล็งสกิล: แก้อาร์กิวเมนต์ FireServer ของ RemoteEvent ในสกิลให้ชี้ที่ PURPLE.aim
+	-- ต้องมี hookmetamethod + getnamecallmethod (ถ้าไม่มี สกิลจะเล็งตามเมาส์ ไม่ใช่ตามเป้าหมาย)
+	do
+		local ok = pcall(function()
+			if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then error("no hook api") end
+			local wrap = newcclosure or function(f) return f end
+			local old
+			old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+				local P = runtimeEnv.__AL_PURPLE
+				local aim = P and P.on and P.aim
+				if aim and getnamecallmethod() == "FireServer" and typeof(self) == "Instance" and self.Name == "RemoteEvent" then
+					if select("#", ...) == 1 then
+						local a = ...
+						if typeof(a) == "Vector3" then return old(self, aim.Position) end
+						if typeof(a) == "CFrame" then return old(self, aim) end
+					end
+				end
+				return old(self, ...)
+			end))
+		end)
+		PURPLE.hooked = ok
+		if not ok then warn("[AutoLevel Purple] hookmetamethod ใช้ไม่ได้: สกิลจะไม่เล็งเป้าให้เอง") end
 	end
-	return true
-end
 
--- Pirate Raid ปราสาทกลางทะเล (Sea 3): มอนรอบปราสาทที่ไม่ใช่บอส/มอนพิเศษ (ตัวกรองเดียวกับ GetPirateRaid ในสคริปต์ตัวอย่าง)
-function Frag.castleStep()
-	local mob = fragNearestAlive(function(m)
-		local n = m.Name
-		return n ~= "Oni2" and n ~= "rip_indra True Form"
-			and not n:find("Boss") and not n:find("Friend") and not n:find("Wraith")
-			and (m.HumanoidRootPart.Position - Frag.cfg.CASTLE_POS).Magnitude < Frag.cfg.CASTLE_RADIUS
-	end)
-	if not mob then return false end
-	Frag.status = "เงินม่วง: Pirate Raid ปราสาท"
-	fragHuntMob(mob)
-	return true
-end
+	------------------------------------------------------------ อาวุธ/สกิล (ใช้ตัวเลือกอาวุธบน HUD: หมัด/ดาบ/ผลปีศาจ)
+	local function equipSelected()
+		local tip = WPN.tips[WPN.slot]
+		local found
+		for _, holder in ipairs({ lp.Character, lp.Backpack }) do
+			if holder and not found then
+				for _, t in ipairs(holder:GetChildren()) do
+					if WPN.matches(t, tip) then found = t break end
+				end
+			end
+		end
+		if not found then
+			if WPN.load then WPN.load(tip) end
+			return nil
+		end
+		if found.Parent ~= lp.Character then
+			local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+			if hum then hum:EquipTool(found) end
+			return nil -- รอเฟรมถัดไปให้ถือเสร็จ
+		end
+		return found
+	end
 
--- Sea Beast (workspace.SeaBeasts) และเรือโจรสลัด (โมเดลใน Enemies ที่มี Engine + Health) ที่อยู่ในระยะ
-function Frag.seaStep()
-	local r = hrp()
-	if not r then return false end
-	local beasts = workspace:FindFirstChild("SeaBeasts")
-	if beasts then
-		for _, b in ipairs(beasts:GetChildren()) do
-			local p = b.Name == "SeaBeast1" and b:FindFirstChild("HumanoidRootPart")
-			if p and (p.Position - r.Position).Magnitude < Frag.cfg.SEA_RANGE then
-				Frag.status = "เงินม่วง: ล่า Sea Beast"
-				equip()
-				flyTo(CFrame.lookAt(p.Position + Frag.cfg.BEAST_OFFSET, p.Position))
-				Frag.hit(b, p)
-				return true
+	-- สกิลที่พร้อมใช้: เฟรมใน Main.Skills.<ชื่ออาวุธ> ที่คูลดาวน์หมดและชื่อสกิลเป็นสีขาว (เหมือนสคริปต์ตัวอย่าง)
+	local function readySkillKey(tool)
+		local pg = lp:FindFirstChild("PlayerGui")
+		local main = pg and pg:FindFirstChild("Main")
+		local skills = main and main:FindFirstChild("Skills")
+		local box = skills and skills:FindFirstChild(tool.Name)
+		if not box then return nil end
+		for _, f in ipairs(box:GetChildren()) do
+			if f:IsA("Frame") and f.Name ~= "Template" and CFG.PURPLE_SKILL_KEYS[f.Name] then
+				local cd, title = f:FindFirstChild("Cooldown"), f:FindFirstChild("Title")
+				if cd and title and cd.Size.X.Scale == 0 and title.TextColor3 == Color3.new(1, 1, 1)
+					and not title.Text:find("Transformation") then
+					return f.Name
+				end
+			end
+		end
+		return nil
+	end
+
+	local function castSkill(tool)
+		local key = readySkillKey(tool)
+		if not key then return end
+		local ok, kc = pcall(function() return Enum.KeyCode[key] end)
+		if not ok or not kc then return end
+		VIM:SendKeyEvent(true, kc, false, game)
+		task.wait(CFG.PURPLE_SKILL_HOLD)
+		VIM:SendKeyEvent(false, kc, false, game)
+	end
+
+	------------------------------------------------------------ หาเป้าหมาย (ลำดับ: Sea Beast > Terrorshark > เรือ > ฉลาม/ลูกเรือปลา > Piranha)
+	local function beastBigEnough(b)
+		local text
+		pcall(function() text = b.HealthBBG.Frame.TextLabel.Text end)
+		if not text then return false end
+		local mx = text:match("/%s*([%d,]+)")
+		mx = mx and tonumber((mx:gsub(",", "")))
+		return mx == nil or mx >= 90000 -- สคริปต์ตัวอย่างนับเฉพาะตัวที่เลือดสูงสุด >= 90,000
+	end
+
+	local LABEL = {
+		SeaBeast = "Sea Beast", Terrorshark = "Terrorshark", Ship = "เรือโจรสลัด",
+		Shark = "ฉลาม/ลูกเรือปลา", Piranha = "Piranha",
+	}
+
+	local function findTarget()
+		local T = CFG.PURPLE_TARGETS
+		if T.SeaBeast then
+			local folder = workspace:FindFirstChild("SeaBeasts")
+			if folder then
+				for _, b in ipairs(folder:GetChildren()) do
+					local root = b:FindFirstChild("HumanoidRootPart")
+					if b.Name == "SeaBeast1" and root and beastBigEnough(b) and distTo(root.Position) < 2000 then
+						return b, "SeaBeast"
+					end
+				end
+			end
+		end
+		local enemies = workspace:FindFirstChild("Enemies")
+		if not enemies then return nil end
+		if T.Terrorshark then
+			local b = enemies:FindFirstChild("Terrorshark")
+			if b and isAlive(b) and distTo(b.HumanoidRootPart.Position) < 2000 then return b, "Terrorshark" end
+		end
+		if T.Ship then
+			for _, b in ipairs(enemies:GetChildren()) do
+				local eng, hp = b:FindFirstChild("Engine"), b:FindFirstChild("Health")
+				if eng and hp and hp.Value > 0 and distTo(eng.Position) < 2000 then return b, "Ship" end
+			end
+		end
+		if T.Shark then
+			for _, b in ipairs(enemies:GetChildren()) do
+				if (b.Name == "Fish Crew Member" or b.Name == "Shark") and isAlive(b)
+					and distTo(b.HumanoidRootPart.Position) < 2000 then
+					return b, "Shark"
+				end
+			end
+		end
+		if T.Piranha then
+			for _, b in ipairs(enemies:GetChildren()) do
+				if b.Name == "Piranha" and isAlive(b) and distTo(b.HumanoidRootPart.Position) < 2000 then
+					return b, "Piranha"
+				end
+			end
+		end
+		return nil
+	end
+
+	------------------------------------------------------------ ลงมือล่าเป้าหมาย 1 รอบ
+	local function engage(target, kind, hum, r)
+		local root = target:FindFirstChild("HumanoidRootPart") or target:FindFirstChild("Engine")
+		if not root then return end
+		local p = root.Position
+		PURPLE.goal = nil
+		leaveSeat(hum)
+
+		local want
+		if kind == "SeaBeast" then
+			-- ลอยเหนือหัวเจ้าทะเล; ถ้ามันอยู่ลึก/สูงผิดปกติให้ลอยที่ความสูง 140 เหนือจุดเดียวกัน
+			if math.abs(p.Y + 60) <= 175 then
+				want = root.CFrame * CFrame.new(0, CFG.PURPLE_BEAST_HEIGHT, 50)
+			else
+				want = CFrame.new(p.X, 140, p.Z)
+			end
+			PURPLE.aim = CFrame.new(p.X, 40, p.Z)
+		elseif kind == "Ship" then
+			want = root.CFrame * CFrame.new(0, -15, 0) -- ใต้ท้องเรือ ตามสคริปต์ตัวอย่าง
+			PURPLE.aim = CFrame.new(p)
+		else
+			want = root.CFrame * CFrame.new(0, kind == "Terrorshark" and 40 or 20, 0)
+			PURPLE.aim = CFrame.new(p)
+		end
+
+		say("เงินม่วง: ล่า " .. LABEL[kind])
+		if (want.Position - r.Position).Magnitude > 6 then flyTo(want) end
+
+		local tool = equipSelected()
+		if kind == "Terrorshark" or kind == "Shark" or kind == "Piranha" then
+			attack() -- RegisterAttack/RegisterHit ของสคริปต์นี้ (ศัตรูใน Workspace.Enemies ในระยะ 60)
+		end
+		if tool then castSkill(tool) end
+	end
+
+	------------------------------------------------------------ ลูปหลักของโหมดเงินม่วง (เรียกจาก step() ทุก 0.1 วินาที)
+	function PURPLE.step()
+		if currentSea() ~= 3 then
+			PURPLE.goal, PURPLE.aim = nil, nil
+			say("เงินม่วง: ต้องอยู่ Sea 3 (พิกัดร้านเรือ/โซนที่มีเป็นของ Sea 3)")
+			return
+		end
+		local r = hrp()
+		local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+		if not (r and hum) then return end
+
+		local zoneName = ZONES[CFG.PURPLE_ZONE] and CFG.PURPLE_ZONE or "Zone 1"
+		local zone = ZONES[zoneName]
+		local boat, seat = myBoat()
+		PURPLE.boat, PURPLE.seat = boat, seat
+
+		local target, kind = findTarget()
+		if target then
+			engage(target, kind, hum, r)
+			return
+		end
+		PURPLE.aim = nil
+
+		if not boat then
+			PURPLE.goal = nil
+			if distTo(DEALER.Position) > 8 then
+				say("เงินม่วง: ไปซื้อเรือที่ Tiki Outpost")
+				flyTo(DEALER)
+			elseif tick() - lastBuy < 15 then
+				say("เงินม่วง: ซื้อเรือไม่สำเร็จ (Beli ไม่พอ/ชื่อเรือผิด?) รอลองใหม่")
+			else
+				lastBuy = tick()
+				say("เงินม่วง: ซื้อเรือ " .. CFG.PURPLE_BOAT)
+				remote("BuyBoat", CFG.PURPLE_BOAT)
+				task.wait(3)
+			end
+			return
+		end
+
+		if hum.SeatPart ~= seat then
+			PURPLE.goal = nil
+			say("เงินม่วง: ขึ้นเรือ")
+			flyTo(seat.CFrame) -- แตะเก้าอี้แล้วจะนั่งเอง
+			return
+		end
+
+		local float = r:FindFirstChild("AL_Float")
+		if float then float:Destroy() end -- ตอนนั่งเรือไม่ต้องลอย (กันขัดกับการขยับเรือ)
+		noclipBoat(boat)
+
+		local rough = roughSeaNear()
+		if rough then
+			task.wait(1)
+			roughOffset = (roughOffset == 0) and ROUGH_JUMP or 0
+			Instance.new("IntValue", rough).Name = "Ignored"
+			task.wait(0.5)
+		end
+
+		local goal = Vector3.new(zone.X, 0, zone.Z + roughOffset)
+		PURPLE.goal = goal -- ถึงแล้วยังคงตั้งเป้าไว้ที่เดิมเพื่อให้เรือจอดนิ่ง
+		local flat = Vector3.new(seat.Position.X, 0, seat.Position.Z)
+		if (flat - goal).Magnitude > 200 then
+			say("เงินม่วง: ล่องเรือไป " .. zoneName)
+		else
+			say("เงินม่วง: จอดรอเจ้าทะเล/เรือที่ " .. zoneName)
+		end
+	end
+
+	-- ปิดโหมด: หยุดล่องเรือ ลงจากเรือ และคืนการชนของเรือ (ตั้ง CanCollide = true ทั้งลำ เหมือนสคริปต์ตัวอย่าง)
+	function PURPLE.stop()
+		PURPLE.goal, PURPLE.aim, lastPos = nil, nil, nil
+		local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+		if hum and hum.SeatPart then hum.Sit = false end
+		local boat = PURPLE.boat
+		if boat and boat.Parent then
+			for _, p in ipairs(boat:GetDescendants()) do
+				if p:IsA("BasePart") and not p.CanCollide then p.CanCollide = true end
 			end
 		end
 	end
-	for _, s in ipairs(workspace.Enemies:GetChildren()) do
-		local e, h = s:FindFirstChild("Engine"), s:FindFirstChild("Health")
-		if e and h and h.Value > 0 and (e.Position - r.Position).Magnitude < Frag.cfg.SEA_RANGE then
-			Frag.status = "เงินม่วง: ตีเรือโจรสลัด"
-			equip()
-			flyTo(e.CFrame * CFrame.new(Frag.cfg.SHIP_OFFSET))
-			Frag.hit(s, e)
-			return true
-		end
-	end
-	return false
-end
-
--- สุ่มกระดูกกับ Death King (Sea 3) ด้วยรีโมท Bones/Buy จากสคริปต์ตัวอย่าง; ไม่ได้ฟาร์มกระดูกให้
-function Frag.bonesCount()
-	local inv = getInv()
-	if not inv then return nil end
-	for _, it in pairs(inv) do
-		if type(it) == "table" and it.Name == "Bones" then return tonumber(it.Count) or 0 end
-	end
-	return nil -- อ่านจำนวนไม่ได้ (ไม่อยู่ในคลัง) = ไม่รู้
-end
-
-function Frag.bonesStep()
-	if currentSea() ~= 3 or tick() < Frag.bonesNext then return false end
-	local have = Frag.bonesCount()
-	if have == nil then
-		Frag.bonesNext = tick() + 15
-	elseif have < Frag.cfg.BONES_COST then
-		Frag.bonesNext = tick() + 30
-		return false
-	else
-		Frag.bonesNext = tick() + Frag.cfg.BONES_INTERVAL
-	end
-	Frag.status = "เงินม่วง: สุ่มกระดูก Death King"
-	remote("Bones", "Buy", 1, 1)
-	return true
-end
-
-function Frag.step()
-	preferredWeapon = nil
-	Frag.base = Frag.base or Frag.fragments()
-	if Frag.bossStep() or Frag.raidStep() or Frag.eliteStep()
-		or Frag.castleStep() or Frag.seaStep() or Frag.bonesStep() then
-		return
-	end
-	Frag.status = "เงินม่วง: รอบอส/เรด/Sea Beast/Elite ในเซิร์ฟเวอร์"
 end
 
 local taken = nil
@@ -2061,9 +2216,10 @@ local function step()
 	if not alive() or not hrp() then return end
 	local lv = lp.Data.Level.Value
 
-	-- โหมดเงินม่วง: ทำเฉพาะฟาร์ม Fragments ระบบอื่นไม่ทำงาน
-	if Frag.on then
-		Frag.step()
+	-- โหมดเงินม่วง: ทำเฉพาะฟาร์มเรือ/เจ้าทะเล ข้ามระบบอื่นทั้งหมด
+	if PURPLE.on then
+		PURPLE.step()
+		status = PURPLE.state
 		return
 	end
 
@@ -2212,6 +2368,27 @@ local toggleCorner = Instance.new("UICorner")
 toggleCorner.CornerRadius = UDim.new(0, 6)
 toggleCorner.Parent = toggle
 
+-- ปุ่ม "เงินม่วง": เปิดแล้วหยุดทุกอย่างที่ไม่ใช่ฟาร์มเงินม่วง (ตัวเลข +N = Fragments ที่เพิ่มตั้งแต่กดเปิด)
+local purpleBtn = Instance.new("TextButton")
+purpleBtn.Name = "PurpleFarm"
+purpleBtn.Position = UDim2.new(0, 8, 0, 270)
+purpleBtn.Size = UDim2.new(1, -16, 0, 36)
+purpleBtn.AutoButtonColor = false
+purpleBtn.Font = Enum.Font.GothamBold
+purpleBtn.TextSize = 14
+purpleBtn.Text = "เงินม่วง"
+purpleBtn.BackgroundColor3 = Color3.fromRGB(70, 72, 80)
+purpleBtn.TextColor3 = Color3.fromRGB(170, 172, 180)
+purpleBtn.Parent = panel
+local purpleCorner = Instance.new("UICorner")
+purpleCorner.CornerRadius = UDim.new(0, 8)
+purpleCorner.Parent = purpleBtn
+local purpleStroke = Instance.new("UIStroke")
+purpleStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+purpleStroke.Color = Color3.fromRGB(95, 98, 108)
+purpleStroke.Thickness = 1
+purpleStroke.Parent = purpleBtn
+
 -- ปุ่มพับ/กาง HUD: เมื่อพับจะเหลือปุ่มลอยชื่อ "ขอโทษ"
 local minimized = false
 local miniButton = Instance.new("TextButton")
@@ -2268,25 +2445,31 @@ end
 local function refresh()
 	local data = lp:FindFirstChild("Data")
 	local level, money, fragments = "--", "--", "--"
+	local fragNow = 0
 	if data then
 		pcall(function() level = formatNumber(data.Level.Value) end)
 		pcall(function() money = formatNumber(data.Beli.Value) end)
 		pcall(function() fragments = formatNumber(data.Fragments.Value) end)
+		pcall(function() fragNow = tonumber(data.Fragments.Value) or 0 end)
 	end
 
 	levelLabel.Text = "Level: " .. level
 	beliLabel.Text = "Beli: " .. money
 	fragmentsLabel.Text = "Fragments: " .. fragments
 	elapsedLabel.Text = formatElapsed(tick() - startedAt)
-	if Frag.on then
-		statusLabel.Text = "Status: " .. (ON and Frag.status or "หยุดฟาร์ม") .. "\nเงินม่วงที่ได้รอบนี้: +" .. formatNumber(Frag.gained()) .. "\nระบบอื่นหยุดชั่วคราว"
-		raceLabel.Text = "Race V3: หยุด (โหมดเงินม่วง)"
-		gachaLabel.Text = "สุ่มผล: หยุด (โหมดเงินม่วง)"
+	local purpleGain = math.max(0, fragNow - (PURPLE.base or fragNow))
+	if PURPLE.on then
+		statusLabel.Text = "Status: " .. (ON and status or "หยุดฟาร์ม") .. "\nโหมดเงินม่วง: ระบบอื่นหยุดอยู่" .. (PURPLE.hooked and "" or " | ไม่มี hook เล็งสกิล")
 	else
 		statusLabel.Text = "Status: " .. (ON and status or "หยุดฟาร์ม") .. "\nProgress: " .. progressionStatus .. "\nAuto Stats: " .. statStatus
-		raceLabel.Text = raceStatus
-		gachaLabel.Text = gachaStatus .. ((Drop.note and tick() - Drop.noteAt < 20) and ("\n" .. Drop.note) or "")
 	end
+	purpleBtn.Text = PURPLE.on and ("เงินม่วง: ON  +" .. formatNumber(purpleGain)) or "เงินม่วง"
+	purpleBtn.BackgroundColor3 = PURPLE.on and Color3.fromRGB(150, 60, 230) or Color3.fromRGB(70, 72, 80)
+	purpleBtn.TextColor3 = PURPLE.on and Color3.new(1, 1, 1) or Color3.fromRGB(170, 172, 180)
+	purpleStroke.Color = PURPLE.on and Color3.fromRGB(215, 150, 255) or Color3.fromRGB(95, 98, 108)
+	purpleStroke.Thickness = PURPLE.on and 3 or 1
+	raceLabel.Text = raceStatus
+	gachaLabel.Text = gachaStatus .. ((Drop.note and tick() - Drop.noteAt < 20) and ("\n" .. Drop.note) or "")
 	toggle.Text = ON and "ON" or "OFF"
 	toggle.BackgroundColor3 = ON and Color3.fromRGB(40, 150, 70) or Color3.fromRGB(180, 45, 45)
 end
@@ -2294,6 +2477,21 @@ end
 toggle.MouseButton1Click:Connect(function()
 	ON = not ON
 	taken = nil
+	refresh()
+end)
+
+purpleBtn.MouseButton1Click:Connect(function()
+	PURPLE.on = not PURPLE.on
+	taken = nil
+	if PURPLE.on then
+		local base = 0
+		pcall(function() base = tonumber(lp.Data.Fragments.Value) or 0 end)
+		PURPLE.base = base
+		PURPLE.state = "เริ่มโหมดเงินม่วง"
+		ON = true -- ลูปหลักต้องทำงานอยู่ ไม่งั้นโหมดนี้ไม่ขยับ (ปุ่ม ON/OFF หลักยังเป็นสวิตช์ใหญ่)
+	else
+		PURPLE.stop()
+	end
 	refresh()
 end)
 
@@ -2368,52 +2566,6 @@ do
 		end)
 		buttons[i] = b
 	end
-	paint()
-end
-
--- ปุ่มโหมดเงินม่วง: เปิดแล้วเรืองม่วง ระบบอื่นหยุด ทำเฉพาะฟาร์ม Fragments (กดอีกครั้งเพื่อกลับไปฟาร์มเลเวลตามเดิม)
-do
-	local PURPLE, GREY = Color3.fromRGB(176, 96, 255), Color3.fromRGB(70, 72, 80)
-	local b = Instance.new("TextButton")
-	b.Name = "FragmentMode"
-	b.Position = UDim2.new(0, 8, 0, 272)
-	b.Size = UDim2.new(1, -16, 0, 36)
-	b.AutoButtonColor = false
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 14
-	b.Text = "เงินม่วง"
-	b.Parent = panel
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 8)
-	c.Parent = b
-	local s = Instance.new("UIStroke")
-	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	s.Parent = b
-
-	local function paint()
-		local on = Frag.on
-		TS:Create(b, TweenInfo.new(0.15), {
-			BackgroundColor3 = on and PURPLE or GREY,
-			TextColor3 = on and Color3.fromRGB(20, 0, 40) or Color3.fromRGB(170, 172, 180),
-		}):Play()
-		TS:Create(s, TweenInfo.new(0.15), {
-			Color = on and Color3.fromRGB(225, 190, 255) or Color3.fromRGB(95, 98, 108),
-			Thickness = on and 3 or 1,
-			Transparency = on and 0 or 0.4,
-		}):Play()
-	end
-
-	b.MouseButton1Click:Connect(function()
-		Frag.on = not Frag.on
-		runtimeEnv.__AL_FRAG = Frag.on
-		taken = nil
-		if Frag.on then
-			ON = true
-			Frag.start()
-		end
-		paint()
-		refresh()
-	end)
 	paint()
 end
 
