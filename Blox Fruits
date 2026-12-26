@@ -87,14 +87,18 @@ local function attack(mob)
 	end
 end
 
-local function nearestMob(from)
+local function cleanName(n)
+	return (n:gsub("%s*%[.-%]", ""))
+end
+
+local function nearestMob(from, name)
 	local best, dist = nil, math.huge
 	local folder = Workspace:FindFirstChild("Enemies")
 	if not folder then return end
 	for _, m in ipairs(folder:GetChildren()) do
 		local h = m:FindFirstChildOfClass("Humanoid")
 		local r = m:FindFirstChild("HumanoidRootPart")
-		if h and r and h.Health > 0 then
+		if h and r and h.Health > 0 and (not name or cleanName(m.Name) == name) then
 			local d = (r.Position - from).Magnitude
 			if d < dist then best, dist = m, d end
 		end
@@ -139,16 +143,128 @@ end
 
 local status -- ป้ายสถานะ
 
+-- เควส
+local useQuest = true
+local quest -- เควสที่สคริปต์รับอยู่
+
+local function commF(...)
+	local args = {...}
+	local ok, res = pcall(function()
+		return RS.Remotes.CommF_:InvokeServer(table.unpack(args))
+	end)
+	if ok then return res end
+end
+
+local function hasQuest()
+	local g = LP.PlayerGui:FindFirstChild("Main")
+	local q = g and g:FindFirstChild("Quest")
+	return q ~= nil and q.Visible
+end
+
+local function npcPos(guide, levelReq)
+	for npc, info in pairs(guide.Data.NPCList) do
+		for _, lv in pairs(info.Levels or {}) do
+			if lv == levelReq then
+				if typeof(info.Position) == "Vector3" then return info.Position end
+				if typeof(npc) == "Instance" then return npc:GetPivot().Position end
+			end
+		end
+	end
+end
+
+local function pickQuest()
+	local data = LP:FindFirstChild("Data")
+	local level = data and data:FindFirstChild("Level")
+	if not level then return end
+	local ok, quests, guide = pcall(function()
+		return require(RS.Quests), require(RS.GuideModule)
+	end)
+	if not ok then return end
+	local marine = LP.Team and LP.Team.Name == "Marines"
+	local list = {}
+	for qName, tiers in pairs(quests) do
+		local wrongTeam = (marine and qName == "BanditQuest1") or (not marine and qName:match("^Marine") and qName ~= "MarineQuest2")
+		if not wrongTeam and qName ~= "CitizenQuest" then
+			for id, q in pairs(tiers) do
+				for mobName, count in pairs(q.Task or {}) do
+					-- count 1 = เควสบอส ข้าม
+					if count > 1 and q.LevelReq <= level.Value then
+						table.insert(list, {name = qName, id = id, req = q.LevelReq, mob = mobName})
+					end
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b) return a.req > b.req end)
+	for _, q in ipairs(list) do
+		local found, pos = pcall(npcPos, guide, q.req)
+		if found and pos then
+			q.pos = pos
+			return q
+		end
+	end
+end
+
+local function spawnPos(mobName)
+	local origin = Workspace:FindFirstChild("_WorldOrigin")
+	local folder = origin and origin:FindFirstChild("EnemySpawns")
+	if not folder then return end
+	for _, p in ipairs(folder:GetChildren()) do
+		if p:IsA("BasePart") and cleanName(p.Name) == mobName then return p.Position end
+	end
+end
+
+local function takeQuest()
+	local q = pickQuest()
+	if not q then
+		status.Text = "หาเควสไม่เจอ (ปิดเควสเพื่อตีมอนเฉยๆ ได้)"
+		return task.wait(2)
+	end
+	status.Text = "ไปรับเควส: " .. q.mob
+	while alive and running and mode == "mob" and useQuest do
+		local _, _, me = parts()
+		if not me then return end
+		target = CFrame.new(q.pos + Vector3.new(0, 3, 0))
+		if (me.Position - target.Position).Magnitude < 8 then break end
+		task.wait(0.1)
+	end
+	if not (alive and running and mode == "mob" and useQuest) then return end
+	task.wait(0.5)
+	commF("StartQuest", q.name, q.id)
+	task.wait(0.8)
+	if hasQuest() then
+		quest = q
+	else
+		status.Text = "รับเควสไม่สำเร็จ ลองใหม่"
+		task.wait(2)
+	end
+end
+
 local function farmMob()
 	local _, _, root = parts()
-	local mob = nearestMob(root.Position)
+	if useQuest then
+		-- ไม่มีเควส หรือเควสค้างที่ไม่ใช่ของสคริปต์
+		if not (hasQuest() and quest) then
+			if hasQuest() then commF("AbandonQuest") end
+			quest = nil
+			return takeQuest()
+		end
+	end
+	local want = useQuest and quest.mob or nil
+	local mob = nearestMob(root.Position, want)
+	if not mob and want then
+		local p = spawnPos(want)
+		target = p and CFrame.new(p + Vector3.new(0, HEIGHT, 0)) or nil
+		status.Text = "รอ " .. want .. " เกิด"
+		return task.wait(1)
+	end
 	if not mob then
 		target = nil
 		status.Text = "ไม่เจอมอน รอเกิด (หรือย้ายไปเกาะที่มีมอน)"
 		return task.wait(1)
 	end
 	status.Text = "ตี: " .. mob.Name
-	while alive and running and mode == "mob" do
+	while alive and running and mode == "mob" and (not useQuest or (quest and quest.mob == want and hasQuest())) do
 		local h = mob:FindFirstChildOfClass("Humanoid")
 		local r = mob:FindFirstChild("HumanoidRootPart")
 		local _, _, me = parts()
@@ -195,7 +311,7 @@ gui.ResetOnSpawn = false
 gui.Parent = (gethui and gethui()) or LP:WaitForChild("PlayerGui")
 
 local frame = Instance.new("Frame", gui)
-frame.Size = UDim2.fromOffset(240, 230)
+frame.Size = UDim2.fromOffset(240, 264)
 frame.Position = UDim2.new(0, 20, 0.5, -115)
 frame.BackgroundColor3 = Color3.fromRGB(12, 16, 42)
 frame.Active = true
@@ -225,7 +341,8 @@ minus.Size = UDim2.new(0.5, -10, 0, 30)
 plus.Size = UDim2.new(0.5, -10, 0, 30)
 plus.Position = UDim2.new(0.5, 2, 0, 130)
 local start = label(164, 30, "", "TextButton")
-status = label(198, 26, "พร้อม")
+local questBtn = label(198, 30, "", "TextButton")
+status = label(232, 26, "พร้อม")
 status.TextSize = 11
 
 local function refresh()
@@ -235,6 +352,8 @@ local function refresh()
 	start.Text = running and "หยุด" or "เริ่ม"
 	start.BackgroundColor3 = running and Color3.fromRGB(200, 50, 60) or Color3.fromRGB(40, 160, 80)
 	speedText.Text = "ความเร็วบิน: " .. speed
+	questBtn.Text = "รับเควส: " .. (useQuest and "เปิด" or "ปิด")
+	questBtn.BackgroundColor3 = useQuest and on or off
 end
 
 local function setMode(m) mode = m target = nil refresh() end
@@ -246,6 +365,12 @@ track(start.Activated:Connect(function()
 	running = not running
 	target = nil
 	if not running then status.Text = "หยุดแล้ว" end
+	refresh()
+end))
+
+track(questBtn.Activated:Connect(function()
+	useQuest = not useQuest
+	quest, target = nil, nil
 	refresh()
 end))
 
