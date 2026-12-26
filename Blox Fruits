@@ -13,11 +13,11 @@ if env.__MoneyFarmCleanup then pcall(env.__MoneyFarmCleanup) end
 
 local alive, running = true, false
 local mode = "mob" -- "mob" = ตีมอน, "chest" = เก็บกล่อง
-local speed = 300
+local speed = 500
 local useBring = true
 local BRING_RANGE = 280
 local HEIGHT = 18 -- ความสูงเหนือมอนตอนตี
-local RANGE = 55  -- ระยะส่งการโจมตี
+local RANGE = 80  -- ระยะส่งการโจมตี
 local target = nil -- CFrame ปลายทาง
 local skip = setmetatable({}, {__mode = "k"})
 local conns = {}
@@ -40,39 +40,31 @@ track(RunService.Stepped:Connect(function()
 	end
 end))
 
-local mover, attach
-local vel = Vector3.zero
+-- บินแข็ง: กำหนดตำแหน่งเองทุกเฟรม ความเร็วคงที่ ไม่ใช้แรงฟิสิกส์
+local hold -- ตำแหน่งที่ล็อกไว้
 
 local function stopFly()
-	if mover then mover:Destroy() mover = nil end
-	if attach then attach:Destroy() attach = nil end
-	vel = Vector3.zero
+	hold = nil
 end
 
 track(RunService.Heartbeat:Connect(function(dt)
 	local _, hum, root = parts()
 	if not (running and root) then return stopFly() end
 	if hum.Sit then hum.Sit = false end
-	if not mover or mover.Parent ~= root then
-		stopFly()
-		attach = Instance.new("Attachment", root)
-		mover = Instance.new("LinearVelocity")
-		mover.Attachment0 = attach
-		mover.RelativeTo = Enum.ActuatorRelativeTo.World
-		mover.MaxForce = math.huge
-		mover.VectorVelocity = Vector3.zero
-		mover.Parent = root
-	end
-	local want = Vector3.zero
+	-- เพิ่งเริ่ม หรือโดนย้ายไกล (เกิดใหม่/ดึงกลับ) ให้เริ่มจากจุดจริง
+	if not hold or (hold - root.Position).Magnitude > 30 then hold = root.Position end
 	if target then
-		local delta = target.Position - root.Position
-		if delta.Magnitude > 0.5 then
-			-- เข้าใกล้แล้วชะลอ ไม่พุ่งเลยเป้า
-			want = delta.Unit * math.min(speed, delta.Magnitude * 5)
+		local delta = target.Position - hold
+		local step = speed * dt
+		if delta.Magnitude <= step then
+			hold = target.Position
+		else
+			hold += delta.Unit * step
 		end
 	end
-	vel = vel:Lerp(want, math.min(1, dt * 8))
-	mover.VectorVelocity = vel
+	root.CFrame = CFrame.new(hold) * root.CFrame.Rotation
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
 end))
 
 -- หมัด
