@@ -1,5 +1,8 @@
 --// ขอโทษ ฟาร์มตังค์ (Blox Fruits / Delta)
+if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
 local RunService = game:GetService("RunService")
 local RS = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -13,11 +16,11 @@ if env.__MoneyFarmCleanup then pcall(env.__MoneyFarmCleanup) end
 
 local alive, running = true, false
 local mode = "mob" -- "mob" = ตีมอน, "chest" = เก็บกล่อง
-local speed = 500
+local speed = 300
 local useBring = true
 local BRING_RANGE = 280
 local HEIGHT = 18 -- ความสูงเหนือมอนตอนตี
-local RANGE = 80  -- ระยะส่งการโจมตี
+local RANGE = 55  -- ระยะส่งการโจมตี
 local target = nil -- CFrame ปลายทาง
 local skip = setmetatable({}, {__mode = "k"})
 local conns = {}
@@ -353,14 +356,71 @@ local function farmMob()
 	end
 end
 
+-- บันทึกค่า + ย้ายเซิร์ฟ
+local FILE, CFG = "MoneyFarm.lua", "MoneyFarm.json"
+local useHop = true
+local emptySince
+local queued = false
+
+local function save()
+	if not writefile then return end
+	pcall(function()
+		writefile(CFG, HttpService:JSONEncode({
+			mode = mode, running = running, speed = speed,
+			useQuest = useQuest, useBring = useBring, useHop = useHop,
+		}))
+	end)
+end
+
+local function queueRerun()
+	local q = queue_on_teleport or (syn and syn.queue_on_teleport)
+	if queued or not (q and isfile and isfile(FILE)) then return end
+	q('loadstring(readfile("' .. FILE .. '"))()')
+	queued = true
+end
+
+local function serverHop()
+	save()
+	queueRerun()
+	status.Text = "กล่องหมด กำลังย้ายเซิร์ฟ"
+	local ok, data = pcall(function()
+		local url = "https://games.roblox.com/v1/games/" .. game.PlaceId
+			.. "/servers/Public?sortOrder=Desc&limit=100"
+		return HttpService:JSONDecode(game:HttpGet(url))
+	end)
+	local list = {}
+	if ok and data and data.data then
+		for _, sv in ipairs(data.data) do
+			if sv.id ~= game.JobId and sv.playing < sv.maxPlayers - 1 then
+				table.insert(list, sv.id)
+			end
+		end
+	end
+	local id = list[1] and list[math.random(#list)]
+	local browser = RS:FindFirstChild("__ServerBrowser")
+	pcall(function()
+		if id and browser then
+			browser:InvokeServer("teleport", id)
+		elseif id then
+			TeleportService:TeleportToPlaceInstance(game.PlaceId, id, LP)
+		else
+			TeleportService:Teleport(game.PlaceId, LP)
+		end
+	end)
+	task.wait(10) -- ถ้ายังอยู่ที่เดิม รอบหน้าจะลองใหม่
+end
+
 local function farmChest()
 	local _, _, root = parts()
 	local chest = nearestChest(root.Position)
 	if not chest then
 		target = nil
-		status.Text = "ไม่เจอกล่อง รอเกิดใหม่"
+		emptySince = emptySince or os.clock()
+		status.Text = "ไม่เจอกล่อง"
+		if useHop and os.clock() - emptySince > 8 then serverHop() end
 		return task.wait(2)
 	end
+	emptySince = nil
 	status.Text = "บินไปเก็บ: " .. chest.Name
 	local arrived
 	while alive and running and mode == "chest" and chestReady(chest) do
@@ -389,7 +449,7 @@ gui.ResetOnSpawn = false
 gui.Parent = (gethui and gethui()) or LP:WaitForChild("PlayerGui")
 
 local frame = Instance.new("Frame", gui)
-frame.Size = UDim2.fromOffset(240, 298)
+frame.Size = UDim2.fromOffset(240, 332)
 frame.Position = UDim2.new(0, 20, 0.5, -115)
 frame.BackgroundColor3 = Color3.fromRGB(12, 16, 42)
 frame.Active = true
@@ -421,7 +481,8 @@ plus.Position = UDim2.new(0.5, 2, 0, 130)
 local start = label(164, 30, "", "TextButton")
 local questBtn = label(198, 30, "", "TextButton")
 local bringBtn = label(232, 30, "", "TextButton")
-status = label(266, 26, "พร้อม")
+local hopBtn = label(266, 30, "", "TextButton")
+status = label(300, 26, "พร้อม")
 status.TextSize = 11
 
 local function refresh()
@@ -435,6 +496,9 @@ local function refresh()
 	questBtn.BackgroundColor3 = useQuest and on or off
 	bringBtn.Text = "ดึงมอน: " .. (useBring and "เปิด" or "ปิด")
 	bringBtn.BackgroundColor3 = useBring and on or off
+	hopBtn.Text = "กล่องหมดย้ายเซิร์ฟ: " .. (useHop and "เปิด" or "ปิด")
+	hopBtn.BackgroundColor3 = useHop and on or off
+	save()
 end
 
 local function setMode(m) mode = m target = nil refresh() end
@@ -460,6 +524,12 @@ track(bringBtn.Activated:Connect(function()
 	refresh()
 end))
 
+track(hopBtn.Activated:Connect(function()
+	useHop = not useHop
+	emptySince = nil
+	refresh()
+end))
+
 -- พับ/กาง
 title.Size = UDim2.new(1, -54, 0, 24)
 local fold = label(6, 24, "—", "TextButton")
@@ -471,7 +541,7 @@ track(fold.Activated:Connect(function()
 	for _, o in ipairs(frame:GetChildren()) do
 		if o:IsA("GuiObject") and o ~= title and o ~= fold then o.Visible = not folded end
 	end
-	frame.Size = UDim2.fromOffset(240, folded and 36 or 298)
+	frame.Size = UDim2.fromOffset(240, folded and 36 or 332)
 	fold.Text = folded and "+" or "—"
 end))
 
@@ -506,9 +576,22 @@ env.__MoneyFarmCleanup = function()
 	gui:Destroy()
 end
 
+-- โหลดค่าเดิม
+pcall(function()
+	if not (isfile and isfile(CFG)) then return end
+	local c = HttpService:JSONDecode(readfile(CFG))
+	mode, speed, running = c.mode or mode, c.speed or speed, c.running == true
+	useQuest, useBring, useHop = c.useQuest ~= false, c.useBring ~= false, c.useHop ~= false
+end)
 refresh()
+queueRerun() -- ย้ายเซิร์ฟ/รีจอยแล้วรันต่อ
 
 task.spawn(function()
+	-- เลือก Pirates อัตโนมัติ
+	while alive and not LP.Team do
+		commF("SetTeam", "Pirates")
+		task.wait(1)
+	end
 	while alive do
 		if running and parts() then
 			local ok, err = pcall(mode == "mob" and farmMob or farmChest)
