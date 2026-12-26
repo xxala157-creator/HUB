@@ -13,7 +13,9 @@ if env.__MoneyFarmCleanup then pcall(env.__MoneyFarmCleanup) end
 
 local alive, running = true, false
 local mode = "mob" -- "mob" = ตีมอน, "chest" = เก็บกล่อง
-local speed = 200
+local speed = 300
+local useBring = true
+local BRING_RANGE = 280
 local HEIGHT = 18 -- ความสูงเหนือมอนตอนตี
 local RANGE = 55  -- ระยะส่งการโจมตี
 local target = nil -- CFrame ปลายทาง
@@ -93,16 +95,23 @@ local function netRemote(name)
 	return net and net:FindFirstChild(name)
 end
 
-local function attack(mob)
+local function attack(mobs)
 	local tool = equipMelee()
 	if not tool then return end
 	pcall(function() tool:Activate() end)
-	local hit = mob:FindFirstChild("Head") or mob:FindFirstChild("HumanoidRootPart")
+	local list, first = {}, nil
+	for _, m in ipairs(mobs) do
+		local hit = m:FindFirstChild("Head") or m:FindFirstChild("HumanoidRootPart")
+		if hit then
+			first = first or hit
+			table.insert(list, {m, hit})
+		end
+	end
 	local reg, send = netRemote("RE/RegisterAttack"), netRemote("RE/RegisterHit")
-	if hit and reg and send then
+	if first and reg and send then
 		pcall(function()
-			reg:FireServer(0.4)
-			send:FireServer(hit, {{mob, hit}})
+			reg:FireServer(0)
+			send:FireServer(first, list)
 		end)
 	end
 end
@@ -283,6 +292,31 @@ local function takeQuest()
 	end
 end
 
+-- ดึงมอนชนิดเดียวกันมารวมที่จุดเดียว แล้วคืนรายชื่อที่อยู่ในระยะตี
+local function gather(anchor, mobName, me)
+	local inRange = {}
+	local folder = Workspace:FindFirstChild("Enemies")
+	if not folder then return inRange end
+	if sethiddenproperty then pcall(sethiddenproperty, LP, "SimulationRadius", math.huge) end
+	for _, m in ipairs(folder:GetChildren()) do
+		local h = m:FindFirstChildOfClass("Humanoid")
+		local r = m:FindFirstChild("HumanoidRootPart")
+		if h and r and h.Health > 0 and cleanName(m.Name) == mobName then
+			local owned = not isnetworkowner or isnetworkowner(r)
+			if useBring and owned and (r.Position - anchor).Magnitude <= BRING_RANGE then
+				r.CFrame = CFrame.new(anchor)
+				r.CanCollide = false
+				r.AssemblyLinearVelocity = Vector3.zero
+				h.WalkSpeed, h.JumpPower = 0, 0
+			end
+			if (r.Position - me).Magnitude <= RANGE then
+				table.insert(inRange, m)
+			end
+		end
+	end
+	return inRange
+end
+
 local function farmMob()
 	local _, _, root = parts()
 	if useQuest then
@@ -306,15 +340,24 @@ local function farmMob()
 		return task.wait(1)
 	end
 	status.Text = "ตี: " .. mob.Name
+	local mobName = cleanName(mob.Name)
+	local first = mob:FindFirstChild("HumanoidRootPart")
+	if not first then return end
+	local anchor = first.Position -- จุดรวมมอน
 	while alive and running and mode == "mob" and (not useQuest or (quest and quest.mob == want and questActive())) do
 		local h = mob:FindFirstChildOfClass("Humanoid")
 		local r = mob:FindFirstChild("HumanoidRootPart")
 		local _, _, me = parts()
 		if h and h.Health <= 0 and quest then quest.kills += 1 end
 		if not (mob.Parent and h and r and h.Health > 0 and me) then break end
-		target = CFrame.new(r.Position + Vector3.new(0, HEIGHT, 0))
-		if (me.Position - r.Position).Magnitude <= RANGE then attack(mob) end
-		task.wait(0.15)
+		local at = useBring and anchor or r.Position
+		target = CFrame.new(at + Vector3.new(0, HEIGHT, 0))
+		-- ไปถึงก่อนค่อยดึง จะได้สิทธิ์คุมฟิสิกส์ของมอน
+		if (me.Position - at).Magnitude <= RANGE then
+			local group = gather(anchor, mobName, me.Position)
+			if #group > 0 then attack(group) end
+		end
+		task.wait(0.08)
 	end
 end
 
@@ -354,7 +397,7 @@ gui.ResetOnSpawn = false
 gui.Parent = (gethui and gethui()) or LP:WaitForChild("PlayerGui")
 
 local frame = Instance.new("Frame", gui)
-frame.Size = UDim2.fromOffset(240, 264)
+frame.Size = UDim2.fromOffset(240, 298)
 frame.Position = UDim2.new(0, 20, 0.5, -115)
 frame.BackgroundColor3 = Color3.fromRGB(12, 16, 42)
 frame.Active = true
@@ -385,7 +428,8 @@ plus.Size = UDim2.new(0.5, -10, 0, 30)
 plus.Position = UDim2.new(0.5, 2, 0, 130)
 local start = label(164, 30, "", "TextButton")
 local questBtn = label(198, 30, "", "TextButton")
-status = label(232, 26, "พร้อม")
+local bringBtn = label(232, 30, "", "TextButton")
+status = label(266, 26, "พร้อม")
 status.TextSize = 11
 
 local function refresh()
@@ -397,13 +441,15 @@ local function refresh()
 	speedText.Text = "ความเร็วบิน: " .. speed
 	questBtn.Text = "รับเควส: " .. (useQuest and "เปิด" or "ปิด")
 	questBtn.BackgroundColor3 = useQuest and on or off
+	bringBtn.Text = "ดึงมอน: " .. (useBring and "เปิด" or "ปิด")
+	bringBtn.BackgroundColor3 = useBring and on or off
 end
 
 local function setMode(m) mode = m target = nil refresh() end
 track(mobBtn.Activated:Connect(function() setMode("mob") end))
 track(chestBtn.Activated:Connect(function() setMode("chest") end))
 track(minus.Activated:Connect(function() speed = math.max(50, speed - 25) refresh() end))
-track(plus.Activated:Connect(function() speed = math.min(300, speed + 25) refresh() end))
+track(plus.Activated:Connect(function() speed = math.min(350, speed + 25) refresh() end))
 track(start.Activated:Connect(function()
 	running = not running
 	target = nil
@@ -415,6 +461,26 @@ track(questBtn.Activated:Connect(function()
 	useQuest = not useQuest
 	quest, target = nil, nil
 	refresh()
+end))
+
+track(bringBtn.Activated:Connect(function()
+	useBring = not useBring
+	refresh()
+end))
+
+-- พับ/กาง
+title.Size = UDim2.new(1, -54, 0, 24)
+local fold = label(6, 24, "—", "TextButton")
+fold.Size = UDim2.fromOffset(34, 24)
+fold.Position = UDim2.new(1, -42, 0, 6)
+local folded = false
+track(fold.Activated:Connect(function()
+	folded = not folded
+	for _, o in ipairs(frame:GetChildren()) do
+		if o:IsA("GuiObject") and o ~= title and o ~= fold then o.Visible = not folded end
+	end
+	frame.Size = UDim2.fromOffset(240, folded and 36 or 298)
+	fold.Text = folded and "+" or "—"
 end))
 
 local dragFrom, startPos
