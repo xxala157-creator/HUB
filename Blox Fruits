@@ -13,7 +13,7 @@ if env.__MoneyFarmCleanup then pcall(env.__MoneyFarmCleanup) end
 
 local alive, running = true, false
 local mode = "mob" -- "mob" = ตีมอน, "chest" = เก็บกล่อง
-local speed = 250
+local speed = 200
 local HEIGHT = 18 -- ความสูงเหนือมอนตอนตี
 local RANGE = 55  -- ระยะส่งการโจมตี
 local target = nil -- CFrame ปลายทาง
@@ -38,19 +38,39 @@ track(RunService.Stepped:Connect(function()
 	end
 end))
 
+local mover, attach
+local vel = Vector3.zero
+
+local function stopFly()
+	if mover then mover:Destroy() mover = nil end
+	if attach then attach:Destroy() attach = nil end
+	vel = Vector3.zero
+end
+
 track(RunService.Heartbeat:Connect(function(dt)
-	if not (running and target) then return end
 	local _, hum, root = parts()
-	if not root then return end
+	if not (running and root) then return stopFly() end
 	if hum.Sit then hum.Sit = false end
-	local delta = target.Position - root.Position
-	local step = speed * dt
-	root.AssemblyLinearVelocity = Vector3.zero
-	if delta.Magnitude <= step then
-		root.CFrame = target
-	else
-		root.CFrame = CFrame.new(root.Position + delta.Unit * step)
+	if not mover or mover.Parent ~= root then
+		stopFly()
+		attach = Instance.new("Attachment", root)
+		mover = Instance.new("LinearVelocity")
+		mover.Attachment0 = attach
+		mover.RelativeTo = Enum.ActuatorRelativeTo.World
+		mover.MaxForce = math.huge
+		mover.VectorVelocity = Vector3.zero
+		mover.Parent = root
 	end
+	local want = Vector3.zero
+	if target then
+		local delta = target.Position - root.Position
+		if delta.Magnitude > 0.5 then
+			-- เข้าใกล้แล้วชะลอ ไม่พุ่งเลยเป้า
+			want = delta.Unit * math.min(speed, delta.Magnitude * 5)
+		end
+	end
+	vel = vel:Lerp(want, math.min(1, dt * 8))
+	mover.VectorVelocity = vel
 end))
 
 -- หมัด
@@ -155,10 +175,30 @@ local function commF(...)
 	if ok then return res end
 end
 
+local function shown(o)
+	while o and o ~= LP.PlayerGui do
+		if o:IsA("GuiObject") and not o.Visible then return false end
+		if o:IsA("ScreenGui") and not o.Enabled then return false end
+		o = o.Parent
+	end
+	return true
+end
+
+-- หาแถบเควสได้ทุก ScreenGui (Main หรือ UI แบบใหม่)
 local function hasQuest()
-	local g = LP.PlayerGui:FindFirstChild("Main")
-	local q = g and g:FindFirstChild("Quest")
-	return q ~= nil and q.Visible
+	for _, g in ipairs(LP.PlayerGui:GetChildren()) do
+		local q = g:FindFirstChild("Quest")
+		if q and q:IsA("GuiObject") and shown(q) then return true end
+	end
+	return false
+end
+
+local function questActive()
+	if not quest then return false end
+	if hasQuest() then quest.seen = true return true end
+	if quest.seen then return false end
+	-- มองไม่เห็น UI: นับจำนวนที่ฆ่าแทน
+	return quest.kills < quest.count
 end
 
 local function npcPos(guide, levelReq)
@@ -189,7 +229,7 @@ local function pickQuest()
 				for mobName, count in pairs(q.Task or {}) do
 					-- count 1 = เควสบอส ข้าม
 					if count > 1 and q.LevelReq <= level.Value then
-						table.insert(list, {name = qName, id = id, req = q.LevelReq, mob = mobName})
+						table.insert(list, {name = qName, id = id, req = q.LevelReq, mob = mobName, count = count, kills = 0})
 					end
 				end
 			end
@@ -230,13 +270,16 @@ local function takeQuest()
 	end
 	if not (alive and running and mode == "mob" and useQuest) then return end
 	task.wait(0.5)
-	commF("StartQuest", q.name, q.id)
+	commF("AbandonQuest")
+	task.wait(0.3)
+	local res = commF("StartQuest", q.name, q.id)
 	task.wait(0.8)
+	quest = q
 	if hasQuest() then
-		quest = q
+		q.seen = true
 	else
-		status.Text = "รับเควสไม่สำเร็จ ลองใหม่"
-		task.wait(2)
+		status.Text = "ส่งรับเควสแล้ว เกมตอบ: " .. tostring(res)
+		task.wait(1.5)
 	end
 end
 
@@ -244,8 +287,7 @@ local function farmMob()
 	local _, _, root = parts()
 	if useQuest then
 		-- ไม่มีเควส หรือเควสค้างที่ไม่ใช่ของสคริปต์
-		if not (hasQuest() and quest) then
-			if hasQuest() then commF("AbandonQuest") end
+		if not questActive() then
 			quest = nil
 			return takeQuest()
 		end
@@ -264,10 +306,11 @@ local function farmMob()
 		return task.wait(1)
 	end
 	status.Text = "ตี: " .. mob.Name
-	while alive and running and mode == "mob" and (not useQuest or (quest and quest.mob == want and hasQuest())) do
+	while alive and running and mode == "mob" and (not useQuest or (quest and quest.mob == want and questActive())) do
 		local h = mob:FindFirstChildOfClass("Humanoid")
 		local r = mob:FindFirstChild("HumanoidRootPart")
 		local _, _, me = parts()
+		if h and h.Health <= 0 and quest then quest.kills += 1 end
 		if not (mob.Parent and h and r and h.Health > 0 and me) then break end
 		target = CFrame.new(r.Position + Vector3.new(0, HEIGHT, 0))
 		if (me.Position - r.Position).Magnitude <= RANGE then attack(mob) end
@@ -360,7 +403,7 @@ local function setMode(m) mode = m target = nil refresh() end
 track(mobBtn.Activated:Connect(function() setMode("mob") end))
 track(chestBtn.Activated:Connect(function() setMode("chest") end))
 track(minus.Activated:Connect(function() speed = math.max(50, speed - 25) refresh() end))
-track(plus.Activated:Connect(function() speed = math.min(350, speed + 25) refresh() end))
+track(plus.Activated:Connect(function() speed = math.min(300, speed + 25) refresh() end))
 track(start.Activated:Connect(function()
 	running = not running
 	target = nil
@@ -400,6 +443,7 @@ end))
 
 env.__MoneyFarmCleanup = function()
 	alive, running = false, false
+	stopFly()
 	for _, c in ipairs(conns) do c:Disconnect() end
 	gui:Destroy()
 end
